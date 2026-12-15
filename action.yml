@@ -1,5 +1,8 @@
-name: Check Helm formatting
-description: Check a chart or file with a verified chartfmt release binary
+name: chartfmt
+description: Format and check Helm chart templates, verifying helm template output stays the same
+branding:
+  icon: check-circle
+  color: blue
 inputs:
   path:
     description: Chart directory or file to check
