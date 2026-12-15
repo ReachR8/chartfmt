@@ -8,12 +8,10 @@ skips and partial results that Prettier can consider clean.
 
 ## Prettier
 
-Use Node 20+ and the local plugin from this checkout. From your chart project,
-replace the path below with the path to this directory. Keep that checkout
-available while using the local dependency.
+Use Node 20+ and install the plugin in your chart project.
 
 ```sh
-npm install --save-dev prettier@3 /path/to/chartfmt/prettier-plugin
+npm install --save-dev prettier@3 prettier-plugin-chartfmt
 ```
 
 Merge this override into your project's `.prettierrc.json`. Narrow the glob if

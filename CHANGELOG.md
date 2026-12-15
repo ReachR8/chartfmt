@@ -1,10 +1,25 @@
 # Changelog
 
+## 0.16.1
+
+- Reorganize the README and move detailed guides into docs.
+- Update the Prettier plugin installation instructions.
+
 ## 0.16.0
 
 - Warn on incomplete previews, distinguish discovered and processed files, and show bounded action context.
 - Expand Helm template coverage and preserve literal text between helpers in chart-discovered underscore-prefixed .tpl files.
 - Explain unsafe right trims and add Windows setup, executable selection and line-ending checks.
+
+### Comparing with the previous release
+
+Earlier development builds also reported 0.15.0. For a reproducible comparison with the old release, install it separately. This leaves your PATH unchanged.
+
+```powershell
+$old = Join-Path $env:TEMP ("chartfmt-old-" + [guid]::NewGuid())
+cargo install chartfmt --version 0.15.0 --locked --root $old
+& "$old\bin\chartfmt.exe" --version
+```
 
 ## 0.15.0
 
@@ -103,4 +118,4 @@
 - Added a pinned eight-chart benchmark and Helm comparisons for changed upstream templates.
 - Reached 70 fully supported files in the original 93-file trial. The previous version supported 23.
 
-See the [compatibility matrix](README.md#compatibility) for remaining limitations.
+See the [compatibility matrix](docs/safety.md#compatibility) for remaining limitations.
