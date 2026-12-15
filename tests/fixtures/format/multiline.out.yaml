@@ -1,0 +1,11 @@
+{{/* Multiline
+  comment */}}
+apiVersion: v1
+kind: Service
+metadata:
+  labels:
+    {{- $labels := mergeOverwrite
+          (include "demo.labels" . | fromYaml)
+          (.Values.labels | default dict)
+    -}}
+    {{- toYaml $labels | nindent 4 }}

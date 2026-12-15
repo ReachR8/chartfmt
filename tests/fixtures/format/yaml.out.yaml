@@ -1,0 +1,9 @@
+"a:b": [1, 2, {key: "x:y"}] # list
+'it''s': {k: v}
+script: |-
+  key:   unchanged
+  # keep
+text: >+
+  first
+
+  second

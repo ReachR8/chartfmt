@@ -1,0 +1,25 @@
+apiVersion:   v1
+kind:   ConfigMap
+metadata:
+  name:    demo
+  labels:
+    {{- include "alertmanager.labels" . | nindent 4 }}
+  annotations:
+{{ toYaml .Values.annotations | indent 4 }}
+data:
+  {{/* keep this note */}}
+  title:    {{  .Values.title | quote }}
+  {{- if .Values.enabled }}
+  mode:    "enabled"
+  {{- else }}
+  mode:   "disabled"
+  {{- end }}
+  # keep this too
+  {{ if .Values.extra }}
+  extra:   "yes"
+  {{ end }}
+  {{- if .Values.enabled }}
+  {{- if .Values.extra }}
+  nested:   "a: # quoted"
+  {{- end }}
+  {{- end }}

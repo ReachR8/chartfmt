@@ -1,0 +1,90 @@
+[
+  {
+    "id": "podinfo",
+    "repo": "stefanprodan/podinfo",
+    "sha": "8c1149619c181dc757b1e2795cdc28b92fd976fd",
+    "path": "charts/podinfo",
+    "baseline": true
+  },
+  {
+    "id": "charts",
+    "repo": "prometheus-community/helm-charts",
+    "sha": "7a0be9d4586f8036f6cd8f3c82924e0289c0fa0e",
+    "path": "charts/alertmanager",
+    "baseline": true
+  },
+  {
+    "id": "charts",
+    "repo": "prometheus-community/helm-charts",
+    "sha": "7a0be9d4586f8036f6cd8f3c82924e0289c0fa0e",
+    "path": "charts/prometheus-blackbox-exporter",
+    "baseline": true
+  },
+  {
+    "id": "grafana",
+    "repo": "grafana-community/helm-charts",
+    "sha": "f4df1600e8ca5132d49322bacc471fac7ff9793a",
+    "path": "charts/grafana",
+    "baseline": false
+  },
+  {
+    "id": "extra1",
+    "repo": "argoproj/argo-helm",
+    "sha": "24e6a0dee9805e3dc8badf4bd991e222b715ccb7",
+    "path": "charts/argo-cd",
+    "baseline": false
+  },
+  {
+    "id": "extra2",
+    "repo": "cert-manager/cert-manager",
+    "sha": "81a4be03153ef9f5dd391b19f0c3da59e87d961a",
+    "path": "deploy/charts/cert-manager",
+    "baseline": false
+  },
+  {
+    "id": "extra3",
+    "repo": "kubernetes/ingress-nginx",
+    "sha": "dbb11b92ddb77bee9c35e462479129354c84f939",
+    "path": "charts/ingress-nginx",
+    "baseline": false
+  },
+  {
+    "id": "extra4",
+    "repo": "external-secrets/external-secrets",
+    "sha": "19f58d435fce1bb0f5d8fb5709c8d1dcca442bb6",
+    "path": "deploy/charts/external-secrets",
+    "baseline": false
+  },
+  {
+    "id": "charts",
+    "repo": "prometheus-community/helm-charts",
+    "sha": "7a0be9d4586f8036f6cd8f3c82924e0289c0fa0e",
+    "path": "charts/prometheus-node-exporter",
+    "baseline": false,
+    "added": true
+  },
+  {
+    "id": "charts",
+    "repo": "prometheus-community/helm-charts",
+    "sha": "7a0be9d4586f8036f6cd8f3c82924e0289c0fa0e",
+    "path": "charts/kube-state-metrics",
+    "baseline": false,
+    "added": true
+  },
+  {
+    "id": "charts",
+    "repo": "prometheus-community/helm-charts",
+    "sha": "7a0be9d4586f8036f6cd8f3c82924e0289c0fa0e",
+    "path": "charts/prometheus-adapter",
+    "baseline": false,
+    "added": true
+  },
+  {
+    "id": "charts",
+    "repo": "prometheus-community/helm-charts",
+    "sha": "7a0be9d4586f8036f6cd8f3c82924e0289c0fa0e",
+    "path": "charts/prometheus-pushgateway",
+    "baseline": false,
+    "added": true
+  }
+]

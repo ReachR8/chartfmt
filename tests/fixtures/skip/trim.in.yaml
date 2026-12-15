@@ -1,0 +1,4 @@
+name:    demo
+{{- if .Values.enabled -}}
+flag: true
+{{- end }}

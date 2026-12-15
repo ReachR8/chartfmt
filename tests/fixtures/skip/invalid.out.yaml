@@ -1,0 +1,3 @@
+name:   demo
+{{ if .Values.enabled }}
+key:   true

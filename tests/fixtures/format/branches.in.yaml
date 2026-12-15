@@ -1,0 +1,16 @@
+apiVersion:   v1
+kind:   ConfigMap
+metadata:
+  name:    demo
+data:
+  {{/* keep this note */}}
+  title:    {{  .Values.title | quote }}
+  {{- if .Values.enabled }}
+  mode:    "enabled"
+  {{- else }}
+  mode:   "disabled"
+  {{- end }}
+  # keep this too
+  {{ if .Values.extra }}
+  extra:   "yes"
+  {{ end }}

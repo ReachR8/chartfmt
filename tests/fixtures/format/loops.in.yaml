@@ -1,0 +1,16 @@
+apiVersion:   v1
+kind:   Pod
+metadata:
+  name:   example
+  {{- with .Values.labels }}
+  labels:
+    {{- toYaml . | nindent 4 }}
+  {{- end }}
+spec:
+  containers:
+    - name:   default
+      image:   busybox
+    {{- range .Values.apps }}
+    - name:    {{ .name | quote }}
+      image:   busybox
+    {{- end }}

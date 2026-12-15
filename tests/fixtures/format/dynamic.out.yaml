@@ -1,0 +1,7 @@
+kind: Deployment
+metadata:
+  name:   {{ include "app.name" . }}
+  namespace: {{ template "app.namespace" . }}
+spec:
+  replicas:    {{ .Values.replicas }}
+  image: "{{ .Values.image }}:{{ .Values.tag }}"

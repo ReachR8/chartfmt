@@ -1,0 +1,9 @@
+{{/* example
+   unchanged */}}
+{{- define "demo.name" -}}
+{{- if .Values.enabled }}
+{{- printf "%s" .Values.title }}
+{{- else }}
+{{ "literal" }}
+{{- end }}
+{{- end -}}

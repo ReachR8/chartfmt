@@ -1,0 +1,29 @@
+name: Check
+on: [push, pull_request]
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: rustup component add rustfmt clippy
+      - run: cargo fmt --check
+      - run: cargo clippy --locked --all-targets -- -D warnings
+      - run: cargo test --locked
+      - name: Compare Helm manifests
+        run: |
+          archive=helm-v4.3.3-linux-amd64.tar.gz
+          curl -fsSLO "https://get.helm.sh/$archive"
+          curl -fsSLO "https://get.helm.sh/$archive.sha256sum"
+          sha256sum -c "$archive.sha256sum"
+          tar -xzf "$archive" linux-amd64/helm
+          HELM="$PWD/linux-amd64/helm" cargo test --locked --test helm -- --ignored
+      - run: cargo build --release --locked
+      - name: Check pinned chart corpus
+        shell: pwsh
+        run: |
+          ./bench/run.ps1
+          if ($?) { exit 0 } else { exit 1 }
+      - name: Test changed upstream templates
+        run: HELM="$PWD/linux-amd64/helm" cargo test --locked --test real -- --ignored
