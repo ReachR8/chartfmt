@@ -22,6 +22,14 @@ The corpus test requires at least 90% full support on the pinned 693 files. It c
 
 The [release workflow](../.github/workflows/release.yml) builds Linux x86-64, Windows x86-64 and macOS Intel and Apple Silicon binaries. A manual branch run uploads build artifacts for review. Pushing a version tag matching Cargo.toml creates a draft GitHub release with binaries and SHA-256 checksums. Review the draft before publishing. Publish the crate separately with `cargo publish --locked` after reviewing a dry run.
 
+### Release checklist
+
+1. Update Cargo.toml, Cargo.lock, the Action default, usage examples and changelog together.
+2. Run the checks above, the plugin tests and `cargo publish --dry-run --locked`. Confirm `cargo run --locked -- --version` matches the planned tag without its leading v.
+3. Push the reviewed commit and tag it after checks pass. Use a fresh tag for corrections to published releases.
+4. Verify the four draft binaries against SHA256SUMS and check the native executable version. Publish the verified assets and crate under the maintainer account.
+5. Install into an empty directory with `cargo install chartfmt --locked --root DIR`. Check the installed version and test the Action with its default binary.
+
 ## Benchmark
 
 The original three-chart trial includes all 93 .yaml files. Full support grew from 23 to 92 files, and from 1 to 53 of the 54 templates. The original set includes Podinfo, Alertmanager and Prometheus Blackbox Exporter. The expanded set also includes Grafana, Argo CD, cert-manager, ingress-nginx and External Secrets. The twelve-chart run adds Prometheus Node Exporter, kube-state-metrics, Prometheus Adapter and Prometheus Pushgateway.

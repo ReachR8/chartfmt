@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.16.3
+
+- Check the release tag and Action default against Cargo metadata before building binaries.
+- Point the Action and installation examples at v0.16.3. Formatter behavior is unchanged.
+
+## 0.16.2
+
+- Updated Action metadata. The GitHub tag pointed to Cargo version 0.16.1, so the release workflow rejected the mismatch and the release shipped without binary assets.
+
 ## 0.16.1
 
 - Reorganize the README and move detailed guides into docs.

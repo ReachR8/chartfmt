@@ -36,7 +36,7 @@ Use `--config path/to/settings.toml` or `--config chartfmt.example.json` to over
 
 ## CI and pre-commit
 
-The following examples use the v0.16.0 release. The Action checks a single chart or file. It downloads the matching binary and verifies its SHA-256 with the release manifest. Use a GitHub-hosted runner with Bash, gh and OpenSSL.
+The following examples use the v0.16.3 release. The Action checks a single chart or file. It downloads the matching binary and verifies its SHA-256 with the release manifest. Use a GitHub-hosted runner with Bash, gh and OpenSSL.
 
 ```yaml
 name: Check charts
@@ -48,7 +48,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - uses: ReachR8/chartfmt@v0.16.0
+      - uses: ReachR8/chartfmt@v0.16.3
         with:
           path: charts/my-app
 ```
@@ -58,7 +58,7 @@ For pre-commit, install chartfmt on PATH and add the following to `.pre-commit-c
 ```yaml
 repos:
   - repo: https://github.com/ReachR8/chartfmt
-    rev: v0.16.0
+    rev: v0.16.3
     hooks:
       - id: chartfmt-check
 ```

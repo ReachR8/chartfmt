@@ -29,14 +29,11 @@ jobs:
       - uses: actions/checkout@v4
       - shell: bash
         run: |
+          bash .github/scripts/check-version.sh
           rustup target add "${{ matrix.target }}"
           cargo build --locked --release --bin chartfmt --target "${{ matrix.target }}"
           mkdir dist
           cp "target/${{ matrix.target }}/release/chartfmt${{ matrix.suffix }}" "dist/${{ matrix.asset }}"
-          if [[ "$GITHUB_REF_TYPE" == tag ]]; then
-            version=$(cargo metadata --locked --no-deps --format-version 1 | jq -r '.packages[0].version')
-            [[ "$GITHUB_REF_NAME" == "v$version" ]] || exit 1
-          fi
       - uses: actions/upload-artifact@v4
         with:
           name: ${{ matrix.asset }}

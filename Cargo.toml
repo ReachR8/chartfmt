@@ -1,6 +1,6 @@
 [package]
 name = "chartfmt"
-version = "0.16.1"
+version = "0.16.3"
 edition = "2024"
 license = "Apache-2.0"
 description = "Format Helm charts while preserving Go template expressions and YAML values."
