@@ -1,13 +1,22 @@
-# chartfmt 0.12.0
+# chartfmt
 
 A Rust CLI for formatting YAML in Helm charts. Preview is the default. Only `--write` changes files. Helm is optional for normal use.
 
-## Install and try it
+## Installation
 
-Install with Rust and Cargo from the project root, or run the prebuilt Windows executable directly.
+Install from crates.io with Cargo.
 
 ```sh
-cargo install --path . --locked
+cargo install chartfmt
+```
+
+To build from a checkout, run `cargo install --path . --locked` from the project root.
+
+## Usage
+
+Try the included chart from a checkout.
+
+```sh
 chartfmt --version
 chartfmt tests/chart/templates/demo.yaml
 chartfmt tests/chart --diff
@@ -108,7 +117,7 @@ Full counts include files already clean. Partial results never count as full. Th
 
 In one local Windows release run, check batches took 931 ms for the eight charts and 1,089 ms for all twelve. Timings vary by machine and cache state. Leading reasons for incomplete results were unsupported actions or trims (13), branch limits (10) and unsafe right trims (9). All 693 outputs were stable on a second pass.
 
-## Reproduce the checks
+## Development and testing
 
 Run from the project root using Cargo, Git, PowerShell 7 and Helm. Set HELM to an executable path if needed.
 
@@ -125,3 +134,4 @@ cargo test --locked --test real -- --ignored
 The [benchmark runner](bench/run.ps1) downloads [pinned chart revisions](bench/charts.json) into target/bench and writes results.json there. Use `-Offline` to reuse them. Time includes CLI startup and JSON decoding. Run the benchmark again after changing the release build.
 
 The corpus test requires at least 90% full support on the pinned 693 files. It compares the CLI and library classifications and checks changed values.yaml files by rendering a digest of the values loaded by Helm. The Helm tests compare parsed manifests across alternate values. The corpus test isolates all 13 changed YAML templates with their upstream helpers and values, synthetic chart metadata and two configurations per template. It normalizes Podinfo's random five-character test name suffix. This checks the affected templates independently of unrelated dependencies and hooks. A separate Helm test renders the first named definition in each of the 16 supported helper files with two value sets and compares base64-encoded output so whitespace differences remain visible. The GitHub Actions workflow includes these checks.
+
