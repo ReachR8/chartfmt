@@ -1,11 +1,8 @@
-//! Check large, unchanged block-style documents by propagating possible
-//! indentation stacks. Only complete single-line values can close a slot.
 use super::{Line, inline, projection};
 use std::collections::BTreeSet;
 type Result<T> = std::result::Result<T, &'static str>;
 #[derive(Clone, Default, Ord, PartialOrd, Eq, PartialEq)]
 struct State {
-    // Column and collection kind (mapping, sequence, or generated).
     stack: Vec<(usize, char)>,
     open: bool,
 }
@@ -123,7 +120,6 @@ pub(super) fn check(lines: &[(Line, &str)]) -> Result<Vec<String>> {
                             .take_while(|(k, _)| !matches!(k, Line::End))
                             .all(|(k, s)| matches!(k, Line::Comment) || s.trim().is_empty())
                     {
-                        // Assignment-only loops produce no YAML entries.
                     } else if !entry.1.trim_start().starts_with("- ")
                         && entry.1 != "---"
                         && !matches!(
@@ -168,8 +164,6 @@ pub(super) fn check(lines: &[(Line, &str)]) -> Result<Vec<String>> {
                 {
                     return Err("duplicate optional entry");
                 }
-                // Check a complete static block as one scalar. Its text can
-                // contain arbitrary shell syntax that has no YAML structure.
                 if matches!(k, Line::Yaml)
                     && matches!(
                         s.trim_start(),

@@ -1,4 +1,3 @@
-//! Recognize a small grammar. Never rewrite actions or evaluate a chart.
 #[derive(Clone, Copy)]
 pub enum Line {
     If,
@@ -42,7 +41,6 @@ fn helper_name(name: &str) -> bool {
         })
 }
 
-// Accept a bounded vocabulary. The formatter never executes pipelines.
 fn expression(s: &str) -> bool {
     let mut depth = 0;
     let mut quoted = false;
@@ -304,8 +302,6 @@ pub fn classify(line: &str) -> Result<Line, &'static str> {
     {
         return Ok(Line::IndentedKey(width));
     }
-    // Quoted range keys can interpolate a name and an index. Check every
-    // literal segment so extra YAML cannot disappear into the projection.
     if let [_, .., value] = actions.as_slice()
         && prefix.trim_start() == "\""
         && line[value.column + value.text.len()..].trim_end() == "\""
@@ -477,8 +473,6 @@ pub fn classify(line: &str) -> Result<Line, &'static str> {
             return Ok(Line::TplDocument);
         }
     }
-    // Left trim consumes the space after the dash. nindent must
-    // restore a child value deeper than the sequence marker.
     if let [a] = actions.as_slice()
         && a.left
         && !a.right
@@ -493,7 +487,6 @@ pub fn classify(line: &str) -> Result<Line, &'static str> {
     {
         return Ok(Line::Dynamic);
     }
-    // Dynamic values may generate several YAML lines. Never edit their source line.
     let content = line
         .trim_start()
         .strip_prefix("- ")
@@ -537,7 +530,6 @@ pub fn classify(line: &str) -> Result<Line, &'static str> {
     {
         return Ok(Line::Dynamic);
     }
-    // Literal text is copied byte-for-byte and only masked for parser comparison.
     if !prefix.trim().is_empty()
         && crate::mapping(content).is_none()
         && actions
@@ -691,7 +683,6 @@ pub fn classify(line: &str) -> Result<Line, &'static str> {
     Err("unsupported Helm action or whitespace trim")
 }
 
-// Model each control path independently, including empty branches.
 fn projection(kind: Line, s: &str) -> Result<String, &'static str> {
     let mut out = String::new();
     append_projection(kind, s, &mut out)?;
@@ -738,8 +729,6 @@ fn append_projection(kind: Line, s: &str, out: &mut String) -> Result<(), &'stat
     Ok(())
 }
 
-// Two single-line arms that generate exactly the same validation input
-// need only one traversal. Keep both original actions in the source.
 fn fold_equivalent(lines: &mut Vec<(Line, &str)>) -> Result<(), &'static str> {
     let mut write = 0;
     let mut read = 0;
@@ -818,8 +807,6 @@ pub fn variants(src: &str, unchanged: bool) -> Result<Vec<String>, &'static str>
         }
         lines.push((kind, s));
     }
-    // tpl may generate arbitrary YAML. Accept only a complete range of
-    // opaque documents with a literal separator and no surrounding YAML.
     if lines.iter().any(|(k, _)| matches!(k, Line::TplDocument)) {
         let start = lines
             .iter()
@@ -832,8 +819,6 @@ pub fn variants(src: &str, unchanged: bool) -> Result<Vec<String>, &'static str>
             }
             range = rest;
         }
-        // Assignment-only setup may be conditional. It must end before
-        // the document loop, with no emitted content except whitespace.
         let mut depth = 0usize;
         for &(kind, s) in prelude {
             match kind {
@@ -882,8 +867,6 @@ pub fn variants(src: &str, unchanged: bool) -> Result<Vec<String>, &'static str>
             return Err("tpl must occupy a complete document range");
         }
     }
-    // A trim after a literal nested key can produce null, an inline
-    // scalar, or child mappings. Require a direct, unmodified parent.
     for i in 1..lines.len() {
         if let (Line::JoinedIndent(n), action) = lines[i]
             && let (Line::Yaml, parent) = lines[i - 1]
@@ -918,8 +901,6 @@ pub fn variants(src: &str, unchanged: bool) -> Result<Vec<String>, &'static str>
         return states::check(&lines).map_err(|_| "too many reachable branches");
     }
     preflight(&lines)?;
-    // Traverse only reachable choices. An inactive parent contributes no
-    // decisions, so a chain of n guards has n+1 paths instead of 2^n.
     let mut results = Vec::new();
     let mut choices = Vec::<bool>::new();
     let mut count = 0;
@@ -970,11 +951,14 @@ pub fn variants(src: &str, unchanged: bool) -> Result<Vec<String>, &'static str>
                         let body = out[start..].trim_start();
                         if !body.is_empty()
                             && !body.starts_with("---\n")
-                            // Helm charts also put separators after each resource.
-                            // Repetition must start at a document boundary in every path.
-                            && !(body.starts_with("apiVersion: ") && body.ends_with("\n---\n") && (out[..start].trim().is_empty() || out[..start].trim_end().lines().next_back() == Some("---")))
-                            && !body.starts_with("- ") && !body.starts_with("-\n")
-                            && !body.starts_with("chartfmt_dynamic_key: ") && !body.starts_with("chartfmt_dynamic_key:\n")
+                            && !(body.starts_with("apiVersion: ")
+                                && body.ends_with("\n---\n")
+                                && (out[..start].trim().is_empty()
+                                    || out[..start].trim_end().lines().next_back() == Some("---")))
+                            && !body.starts_with("- ")
+                            && !body.starts_with("-\n")
+                            && !body.starts_with("chartfmt_dynamic_key: ")
+                            && !body.starts_with("chartfmt_dynamic_key:\n")
                         {
                             return Err("range must generate list items or dynamic keys");
                         }
@@ -1011,7 +995,6 @@ pub fn variants(src: &str, unchanged: bool) -> Result<Vec<String>, &'static str>
                     }
                 }
                 Line::JoinedIndent(n) if active => {
-                    // Model both empty and multiline helper output after a scalar.
                     let prev = out.trim_end().lines().next_back().unwrap_or("");
                     if !crate::mapping(prev.trim_start())
                         .is_some_and(|(_, v)| !v.is_empty() && !v.starts_with(['#', '|', '>']))
@@ -1099,8 +1082,6 @@ pub fn variants(src: &str, unchanged: bool) -> Result<Vec<String>, &'static str>
     Ok(results)
 }
 
-// Model all choices in a single mapping value. Go trims the literal
-// segments before evaluation, even when the adjacent branch is inactive.
 fn inline(line: &str, mut mask: usize) -> Result<String, &'static str> {
     let mut out = String::new();
     let mut stack = vec![];
@@ -1161,8 +1142,6 @@ fn inline(line: &str, mut mask: usize) -> Result<String, &'static str> {
     Ok(out)
 }
 
-// Count alternatives before allocating projections. Sequential choices
-// multiply and mutually exclusive arms add. Saturation avoids overflow.
 fn preflight(lines: &[(Line, &str)]) -> Result<(), &'static str> {
     let mut stack = Vec::new();
     let mut paths = 1usize;
@@ -1192,8 +1171,6 @@ fn preflight(lines: &[(Line, &str)]) -> Result<(), &'static str> {
     Ok(())
 }
 
-// Recognize a complete optional block mapping entry. Only accept simple
-// scalar projections or a literal key with one indented helper child.
 fn optional_entry<'a>(lines: &[(Line, &'a str)]) -> Option<(usize, usize, &'a str)> {
     let [
         (Line::If, open),
@@ -1239,10 +1216,6 @@ fn optional_entry<'a>(lines: &[(Line, &'a str)]) -> Option<(usize, usize, &'a st
     Some((length, col, key))
 }
 
-// Removing whole siblings from a nonempty block mapping leaves the
-// remaining entries independent. Validate every item together, plus the
-// empty case (which can change the parent type). Never merge across a
-// possible continuation, generated key, or different indentation level.
 fn group_siblings(lines: &mut Vec<(Line, &str)>) -> Result<(), &'static str> {
     let boundaries = successor_columns(lines)?;
     let mut grouped = Vec::with_capacity(lines.len());
@@ -1278,8 +1251,6 @@ fn group_siblings(lines: &mut Vec<(Line, &str)>) -> Result<(), &'static str> {
     Ok(())
 }
 
-// Maximum column of the next emitted mapping along either conditional
-// arm. An unknown successor is a barrier. A range can loop back at end.
 fn successor_columns(lines: &[(Line, &str)]) -> Result<Vec<usize>, &'static str> {
     let mut columns = vec![0; lines.len() + 1];
     let mut stack = Vec::new();
@@ -1314,15 +1285,11 @@ fn successor_columns(lines: &[(Line, &str)]) -> Result<Vec<usize>, &'static str>
     Ok(columns)
 }
 
-// At a sequence boundary a generated fragment must supply list items.
-// Use a reserved marker so literal user keys never influence substitution.
 fn resolve_helpers(src: String) -> String {
     if !src.contains('\0') {
         return src;
     }
     let lines: Vec<_> = src.lines().collect();
-    // Track the nearest non-comment sibling from each direction. Scanning
-    // back through a long run of helpers for every marker was quadratic.
     let mut sequence = vec![false; lines.len()];
     let mut stack: Vec<(usize, bool)> = Vec::new();
     for reverse in [false, true] {
@@ -1394,8 +1361,6 @@ fn helper_runs_respect_collection_boundaries() {
     assert!(resolved.contains("labels:\n  chartfmt_helper: value\nother:"));
 }
 
-// Recognize a flow sequence with one quoted string per physical line.
-// A mandatory first item and leading commas keep every optional arm valid.
 pub(super) fn flow_end(
     lines: &[&str],
     start: usize,

@@ -1,4 +1,3 @@
-//! Run after cargo run --locked --release --example benchmark with the default cache.
 use serde_json::Value;
 use std::{fs, path::Path, process::Command};
 use yaml_rust2::{Yaml, YamlLoader};
@@ -22,7 +21,6 @@ fn manifests(root: &Path, values: &str) -> Vec<Yaml> {
     );
     let mut docs = YamlLoader::load_from_str(std::str::from_utf8(&result.stdout).unwrap()).unwrap();
     for doc in &mut docs {
-        // Podinfo uses randAlphaNum 5 for these test hooks.
         if let Some(name) = doc["metadata"]["name"].as_str()
             && let Some((prefix, suffix)) = name.rsplit_once('-')
             && prefix == "trial-podinfo-fault-test"
@@ -106,7 +104,6 @@ fn actual_templates() {
             ),
             _ => panic!("add render values for {chart}/{file}"),
         };
-        // Isolate the changed template with upstream values and helper definitions.
         let tmp = tempfile::tempdir().unwrap();
         let root = tmp.path();
         fs::create_dir(root.join("templates")).unwrap();

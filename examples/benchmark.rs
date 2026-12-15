@@ -1,4 +1,3 @@
-//! Run with cargo run --locked --release --example benchmark -- [--offline] [--cache DIR].
 use serde_json::{Value, json};
 use std::{
     collections::BTreeMap,

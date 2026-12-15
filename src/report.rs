@@ -1,5 +1,3 @@
-//! Check independent YAML documents separately. Within an uncertain document,
-//! only a verified prefix can change.
 use crate::{Config, Diagnostic, format_with, mapping, scan, structure, template};
 
 #[derive(Debug)]
@@ -130,7 +128,6 @@ fn single(src: &str, config: &Config) -> Report {
     {
         return skipped(src, line, reason);
     }
-    // Helpers can emit arbitrary strings. Exclude entire definitions, including delimiters.
     let mut start = 0;
     let mut end = 0;
     let mut found = false;
@@ -190,8 +187,6 @@ fn single(src: &str, config: &Config) -> Report {
     }
 }
 
-// A document boundary must be literal, outside every action and block,
-// and unreachable by whitespace trimming on either side.
 fn documents(src: &str, config: &Config) -> Option<Report> {
     let actions = scan::scan(src).ok()?;
     let blocks = structure::blocks(&actions).ok()?;
@@ -253,7 +248,6 @@ fn documents(src: &str, config: &Config) -> Option<Report> {
     })
 }
 
-// Match the formatter's logical line and translate it back to the source.
 fn locate(src: &str, actions: &[scan::Action], reason: &str) -> Option<usize> {
     if reason == "multiline template action" {
         return actions
@@ -282,7 +276,6 @@ fn locate(src: &str, actions: &[scan::Action], reason: &str) -> Option<usize> {
 }
 
 impl Diagnostic {
-    /// Bounded context for the CLI. Avoid printing string literal arguments.
     pub fn action(&self, src: &str) -> Option<String> {
         if self.reason == "unmatched comment terminator outside helper definitions" {
             return Some("*/}}".into());
@@ -319,7 +312,6 @@ impl Diagnostic {
     }
 }
 
-// Keep pipeline operators and function names after quoted arguments.
 fn action_summary(body: &str) -> String {
     let mut quote = None;
     let mut escape = false;

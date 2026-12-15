@@ -13,7 +13,6 @@ pub struct Block<'a> {
     pub branches: Vec<usize>,
 }
 
-// Go's lexer accepts a field immediately after a control keyword.
 pub(crate) fn compact_control(body: &str) -> Option<(&'static str, &str)> {
     ["if", "with", "range"].into_iter().find_map(|keyword| {
         let rest = body.strip_prefix(keyword)?;

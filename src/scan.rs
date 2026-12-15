@@ -1,4 +1,3 @@
-//! Locate actions in the original UTF-8 without interpreting Go expressions.
 #[derive(Debug, PartialEq)]
 pub struct Action<'a> {
     pub offset: usize,

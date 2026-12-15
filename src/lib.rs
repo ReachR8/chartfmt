@@ -103,7 +103,6 @@ fn scalar(s: &str) -> Result<()> {
     Ok(())
 }
 
-/// Return the complete original file on the caller's skip path. No partial edits.
 pub fn format(src: &str) -> Result<String> {
     format_with(src, &Config::default())
 }
@@ -146,7 +145,6 @@ impl Config {
         Ok(config)
     }
 }
-/// Analyze an underscore-prefixed .tpl discovered under a chart's templates directory.
 pub fn analyze_chart_helper(src: &str, config: &Config) -> Report {
     if !src.contains(['\t', '\0'])
         && !src.replace("\r\n", "").contains('\r')
@@ -183,8 +181,6 @@ pub fn format_with(src: &str, config: &Config) -> Result<String> {
     }
     let actions = scan::scan(src)?;
     let blocks = structure::blocks(&actions).map_err(|e| e.reason)?;
-    // Example templates in values files often occur only in comments.
-    // Hide delimiters during layout, then restore every comment verbatim.
     if !actions.is_empty()
         && src
             .lines()
@@ -263,8 +259,6 @@ pub fn format_with(src: &str, config: &Config) -> Result<String> {
             out.push_str(raw);
             continue;
         }
-        // Preserve wrapped plain text verbatim. The parser still checks
-        // folding and the complete scalar on both sides of an edit.
         if plain.is_some_and(|base| col > base)
             && (content
                 .starts_with(|c: char| c.is_alphanumeric() || matches!(c, '(' | '"' | '\'' | '`'))
@@ -316,11 +310,9 @@ pub fn format_with(src: &str, config: &Config) -> Result<String> {
             out.push_str(raw);
             continue;
         }
-        // Only move columns when there is no generated structure.
         let item = content
             .strip_prefix("- ")
             .or_else(|| (content == "-").then_some(""));
-        // A dash can start a child sequence at the same column as its key.
         let position = (col, item.is_some());
         while columns.last().is_some_and(|&c| c >= position) {
             columns.pop();
@@ -430,8 +422,6 @@ pub fn format_with(src: &str, config: &Config) -> Result<String> {
     Ok(out)
 }
 
-// Collapse newlines only in the analysis copy, then splice original action
-// bytes back by token position. Literal backtick strings stay opaque.
 fn multiline(src: &str, actions: &[scan::Action], config: &Config) -> Result<String> {
     let flat = flatten(src, actions)?;
     let formatted = format_with(&flat, config)?;
@@ -453,8 +443,6 @@ fn multiline(src: &str, actions: &[scan::Action], config: &Config) -> Result<Str
     Ok(out)
 }
 
-// A literal scalar can contain its own template program (for example Redis ACLs).
-// Keep its bytes out of the YAML branch model only when controls are self-contained.
 fn protected_regions(src: &str, config: &Config) -> Result<Option<String>> {
     let lines: Vec<_> = src.split_inclusive('\n').collect();
     let mut masked = String::new();
@@ -496,8 +484,6 @@ fn protected_regions(src: &str, config: &Config) -> Result<Option<String>> {
             let text = lines[i].trim();
             let indent = lines[i].len() - lines[i].trim_start().len();
             if !text.is_empty() && indent <= col {
-                // Some scripts place their non-emitting control lines at column zero.
-                // Never consume a sibling action at the header's own indentation.
                 if indent >= col || !text.starts_with("{{- ") {
                     break;
                 }
@@ -520,7 +506,6 @@ fn protected_regions(src: &str, config: &Config) -> Result<Option<String>> {
             }
             i += 1;
         }
-        // An unclosed guard belongs to the surrounding YAML, not the scalar.
         if let Some(first) = open.first() {
             i = *first;
         }
@@ -529,8 +514,6 @@ fn protected_regions(src: &str, config: &Config) -> Result<Option<String>> {
         if !tokens.is_empty()
             && structure::blocks(&tokens).is_ok()
             && tokens.iter().all(|a| {
-                // A right trim must stay inside the scalar, meet a matching
-                // left trim or stop at EOF.
                 let confined = !a.left
                     && a.column > col
                     && !body[a.offset + a.text.len()..].trim_start().is_empty();
@@ -584,9 +567,6 @@ fn protected_regions(src: &str, config: &Config) -> Result<Option<String>> {
     Ok(Some(out))
 }
 
-// Restrict local edits to simple list entries, boolean values and the
-// literal apiVersion/kind pair before any generated content.
-// Require identical indentation, keys, scalar spelling and parser events.
 fn simple_spacing_only(src: &str, out: &str) -> Result<bool> {
     if src.lines().count() != out.lines().count() {
         return Ok(false);
@@ -641,8 +621,6 @@ fn flatten(src: &str, actions: &[scan::Action]) -> Result<String> {
 }
 
 fn trim_issue(src: &str) -> Result<Option<usize>> {
-    // Allow file boundaries, trims confined to one inline value, and
-    // contiguous actions whose intervening whitespace is already trimmed.
     let mut issue = None;
     let mut trailing = true;
     let mut next_nindent = false;

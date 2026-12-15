@@ -1,4 +1,3 @@
-//! Only move leading spaces that Go's left trim removes from rendered text.
 use crate::{
     Result,
     scan::{Action, scan},
@@ -89,7 +88,6 @@ pub fn definitions(
         return Ok(None);
     }
     out.push_str(&src[cursor..]);
-    // Compare every action and every literal segment after left trimming.
     let after = scan(&out)?;
     if actions.len() != after.len() {
         return Err("helper action count changed");
