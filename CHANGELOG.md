@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.16.0
+
+- Warn on incomplete previews, distinguish discovered and processed files, and show bounded action context.
+- Expand Helm template coverage and preserve literal text between helpers in chart-discovered underscore-prefixed .tpl files.
+- Explain unsafe right trims and add Windows setup, executable selection and line-ending checks.
+
 ## 0.15.0
 
 - Process 674 of 693 pinned files fully, with 4 partial and 15 skipped.

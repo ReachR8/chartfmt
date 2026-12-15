@@ -2,6 +2,8 @@
 
 Format Helm charts while preserving Go template expressions and YAML values.
 
+> **Release status** — This checkout targets v0.16.0. Until v0.16.0 appears on [crates.io](https://crates.io/crates/chartfmt), the install command below gets v0.15.0. Earlier development builds also printed 0.15.0. Use the explicit paths in the [Windows walkthrough](#windows-quick-start) to distinguish them.
+
 **Before**
 
 ```yaml
@@ -45,7 +47,39 @@ The summary counts files discovered during successful input traversal. Fully pro
 
 ## Windows quick start
 
-From the repository root in PowerShell, build the checkout with Rust and Cargo. A normal install uses `cargo install chartfmt --locked`. For a prebuilt Windows binary see [Installation](#installation). Only the render comparison needs Helm.
+For a prebuilt binary, see [Installation](#installation). Building from source or installing with Cargo requires these tools.
+
+1. Follow [Microsoft’s Rust setup guide](https://learn.microsoft.com/en-us/windows/dev-environment/rust/setup). For the MSVC toolchain, install Visual Studio Build Tools with **Desktop development with C++**, the MSVC compiler and a Windows SDK.
+2. Run [rustup-init](https://rust-lang.org/tools/install/) with the default stable MSVC toolchain. Rustup installs Rust and Cargo together. Install [Git for Windows](https://git-scm.com/download/win) for the checkout and diff examples. Only the render comparison needs Helm.
+3. Open a fresh Developer PowerShell for Visual Studio and verify the tools before installing.
+
+```powershell
+rustup show active-toolchain
+rustc --version
+cargo --version
+git --version
+Get-Command cl.exe, link.exe
+```
+
+If the linker is missing, check the C++ workload and SDK in Visual Studio Installer, then reopen Developer PowerShell. Both compiler tools should resolve to the Visual Studio installation.
+
+To install the latest published version and see every matching executable on PATH, run
+
+```powershell
+cargo install chartfmt --locked
+Get-Command chartfmt -All
+chartfmt --version
+```
+
+For a reproducible comparison with the old release, install it separately. This leaves your PATH unchanged.
+
+```powershell
+$old = Join-Path $env:TEMP ("chartfmt-old-" + [guid]::NewGuid())
+cargo install chartfmt --version 0.15.0 --locked --root $old
+& "$old\bin\chartfmt.exe" --version
+```
+
+To test this checkout, run the following from the repository root. The explicit path selects the local build even when another chartfmt is installed.
 
 ```powershell
 cargo build --locked
@@ -71,9 +105,12 @@ Copy-Item "$lab\demo" $review -Recurse
 Set-Content "$review\templates\broken.yaml" 'name: {{ .Values.unclosed' -Encoding ascii
 Copy-Item $review "$lab\original" -Recurse
 
+$broken = Join-Path $review "templates\broken.yaml"
+$hash = (Get-FileHash $broken).Hash
 & $fmt $review --diff
 & $fmt $review --write
 $writeExit = $LASTEXITCODE
+if ((Get-FileHash $broken).Hash -ne $hash) { throw "Skipped file changed" }
 "Write exit code = $writeExit"
 if ($writeExit -ne 2) { throw "Expected an incomplete write" }
 
@@ -85,6 +122,8 @@ $report.summary
 ```
 
 The write returns **2**. Git returns **1** when it finds differences. Review the spacing edits in `demo.yaml` and confirm `broken.yaml` is absent from the diff. The second check still reports the broken file as skipped. Fix the incomplete action before relying on a clean check. In a real Git checkout, use `git diff -- templates` to review unstaged changes against a clean starting point.
+
+PowerShell can create `broken.yaml` with CRLF endings. During `git diff --no-index`, Git may warn that CRLF will be replaced by LF depending on [Git attributes and line-ending settings](https://git-scm.com/docs/gitattributes). The warning describes Git normalization. The comparison leaves both files intact. chartfmt preserves LF and CRLF on edited lines, and the hash check above verifies that the skipped file stayed byte-for-byte identical.
 
 ### Compare Helm renders in PowerShell
 
@@ -265,6 +304,20 @@ The latest run skips cert-manager’s `templates/rbac.yaml` because a right trim
 Full counts include files already clean. Partial results never count as full. The expanded corpus counts .tpl and .gotmpl as helpers and separates YAML by whether it lives under templates/. Other YAML includes values, metadata, CI examples and test cases. The expanded trial includes the original charts.
 
 In one local Windows release run, check batches took 1,360 ms for the eight charts and 1,529 ms for all twelve. Timings vary by machine and cache state. All 693 outputs were stable on a second pass.
+
+## Reviewing incomplete Helm templates
+
+In Redis PodMonitor, `{{- with .Values.metrics.podMonitor.sampleLimit -}}` removes whitespace on both sides. When the limit is set, the next YAML key can join the previous line. The same applies to `targetLimit`. chartfmt skips this unsafe edit. In a disposable copy, try retaining the newline after each opening action, for example
+
+```yaml
+  {{- with .Values.metrics.podMonitor.sampleLimit }}
+  sampleLimit: {{ . }}
+  {{- end }}
+```
+
+Check with both limits unset, each alone and both together. For example, run `helm template demo ./redis --set metrics.enabled=true,metrics.podMonitor.enabled=true,metrics.podMonitor.sampleLimit=10,metrics.podMonitor.targetLimit=20 --show-only templates/podmonitor.yaml`. Review the rendered YAML before accepting a manual change.
+
+MySQL Exporter contains literal `*/}}` lines between named definitions. These are outside Go template actions. Helm does not emit underscore-prefixed helpers as manifests. When checking a chart directory, chartfmt preserves that literal text, verifies indentation edits in `_*.tpl` definitions and reports **partial** (exit 2 for check or write). A standalone file or stdin lacks chart context and still skips these stray markers. Review the surrounding comments before removing any text.
 
 ## Development and testing
 

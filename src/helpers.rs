@@ -14,6 +14,7 @@ pub fn definitions(
     actions: &[Action],
     blocks: &[Block],
     width: usize,
+    mut literal_line: Option<&mut Option<usize>>,
 ) -> Result<Option<String>> {
     if !blocks.iter().any(|b| b.kind == "define") {
         return Ok(None);
@@ -24,15 +25,20 @@ pub fn definitions(
     let mut cursor = 0;
     for a in actions {
         let kind = head(a);
-        if depth == 0 && src[last..a.offset].contains("*/}}") {
-            return Err("unmatched comment terminator outside helper definitions");
+        let gap = &src[last..a.offset];
+        let literal = depth == 0 && !gap.trim_matches([' ', '\r', '\n', '\t']).is_empty();
+        if literal {
+            if let Some(line) = literal_line.as_mut() {
+                let prefix = &src
+                    [..last + gap.len() - gap.trim_start_matches([' ', '\r', '\n', '\t']).len()];
+                line.get_or_insert_with(|| prefix.bytes().filter(|&b| b == b'\n').count() + 1);
+            } else if gap.contains("*/}}") {
+                return Err("unmatched comment terminator outside helper definitions");
+            } else {
+                return Ok(None);
+            }
         }
-        if depth == 0
-            && (!src[last..a.offset]
-                .trim_matches([' ', '\r', '\n', '\t'])
-                .is_empty()
-                || !(kind == "define" || a.body().starts_with("/*")))
-        {
+        if depth == 0 && !(kind == "define" || a.body().starts_with("/*")) {
             return Ok(None);
         }
         if kind == "define" {
@@ -49,7 +55,8 @@ pub fn definitions(
         let level = depth.saturating_sub(usize::from(matches!(kind, "end" | "else")));
         let begin = a.offset - a.column;
         last = a.offset + a.text.len();
-        if a.left
+        if !literal
+            && a.left
             && src[begin..a.offset].bytes().all(|b| b == b' ')
             && src[last..]
                 .split('\n')
@@ -68,7 +75,17 @@ pub fn definitions(
             _ => {}
         }
     }
-    if !src[last..].trim_matches([' ', '\r', '\n', '\t']).is_empty() {
+    if let Some(line) = literal_line.as_mut() {
+        if !src[last..].trim().is_empty() {
+            line.get_or_insert_with(|| {
+                src[..src.len() - src[last..].trim_start().len()]
+                    .bytes()
+                    .filter(|&b| b == b'\n')
+                    .count()
+                    + 1
+            });
+        }
+    } else if !src[last..].trim_matches([' ', '\r', '\n', '\t']).is_empty() {
         return Ok(None);
     }
     out.push_str(&src[cursor..]);

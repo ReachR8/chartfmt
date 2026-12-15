@@ -146,6 +146,34 @@ impl Config {
         Ok(config)
     }
 }
+/// Analyze an underscore-prefixed .tpl discovered under a chart's templates directory.
+pub fn analyze_chart_helper(src: &str, config: &Config) -> Report {
+    if !src.contains(['\t', '\0'])
+        && !src.replace("\r\n", "").contains('\r')
+        && let Ok(actions) = scan::scan(src)
+        && let Ok(blocks) = structure::blocks(&actions)
+    {
+        let mut line = None;
+        if let Ok(Some(output)) = helpers::definitions(
+            src,
+            &actions,
+            &blocks,
+            config.helper_indent,
+            Some(&mut line),
+        ) {
+            return Report {
+                output,
+                skipped: false,
+                issue: line.map(|line| Diagnostic {
+                    line,
+                    reason: "literal text preserved outside helper definitions",
+                }),
+            };
+        }
+    }
+    analyze_with(src, config)
+}
+
 pub fn format_with(src: &str, config: &Config) -> Result<String> {
     if src.contains('\t') || src.replace("\r\n", "").contains('\r') {
         return Err("tabs or unsupported line endings");
@@ -182,7 +210,7 @@ pub fn format_with(src: &str, config: &Config) -> Result<String> {
         }
         return Ok(output);
     }
-    if let Some(out) = helpers::definitions(src, &actions, &blocks, config.helper_indent)? {
+    if let Some(out) = helpers::definitions(src, &actions, &blocks, config.helper_indent, None)? {
         return Ok(out);
     }
     if actions.iter().any(|a| a.text.contains('\n')) {

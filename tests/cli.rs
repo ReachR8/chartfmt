@@ -293,3 +293,74 @@ fn incomplete_preview_and_action_context() {
     assert_eq!(report["files"][0]["line"], 3);
     assert!(!String::from_utf8_lossy(&json.stdout).contains("literal argument"));
 }
+#[test]
+fn chart_helper_preserves_literal_gaps() {
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = tmp.path().join("templates");
+    fs::create_dir(&dir).unwrap();
+    let path = dir.join("_helpers.tpl");
+    for eol in ["\n", "\r\n"] {
+        let src = "{{- define \"a\" -}}\n{{- .name }}\n{{- end }}\n*/}}\n\nSecret key\n*/}}\n   {{- define \"b\" }}\n{{- .key }}\n{{- end }}\n*/}}\n".replace('\n', eol);
+        fs::write(&path, &src).unwrap();
+        assert_eq!(
+            cli().arg(&path).arg("--check").status().unwrap().code(),
+            Some(2)
+        );
+        let expected = src.replace("{{- .", "  {{- .");
+        for changed in [true, false] {
+            let report = cli().arg(tmp.path()).arg("--json").output().unwrap();
+            assert_eq!(report.status.code(), Some(2));
+            let result: serde_json::Value = serde_json::from_slice(&report.stdout).unwrap();
+            let file = &result["files"][0];
+            assert_eq!(file["line"], 4);
+            assert_eq!(file["status"], "partial");
+            assert_eq!(file["changed"], changed);
+            assert_eq!(
+                cli()
+                    .arg(tmp.path())
+                    .arg("--write")
+                    .output()
+                    .unwrap()
+                    .status
+                    .code(),
+                Some(2)
+            );
+            assert_eq!(fs::read_to_string(&path).unwrap(), expected);
+        }
+        let broken = format!("{src}{{{{- if .bad }} }}");
+        fs::write(&path, &broken).unwrap();
+        assert_eq!(
+            cli()
+                .arg(tmp.path())
+                .arg("--write")
+                .output()
+                .unwrap()
+                .status
+                .code(),
+            Some(2)
+        );
+        assert_eq!(fs::read_to_string(&path).unwrap(), broken);
+    }
+}
+
+#[test]
+fn redis_limits_require_a_line_break() {
+    for fields in [
+        vec!["sampleLimit"],
+        vec!["targetLimit"],
+        vec!["sampleLimit", "targetLimit"],
+    ] {
+        let mut src = String::from("spec:\n  port: 123\n");
+        for field in fields {
+            src.push_str(&format!("  {{{{- with .Values.metrics.podMonitor.{field} -}}}}\n  {field}: {{{{ . }}}}\n  {{{{- end }}}}\n"));
+        }
+        src.push_str("  enabled: true\n");
+        let r = chartfmt::analyze(&src);
+        assert!(r.skipped);
+        assert_eq!(r.output, src);
+        let issue = r.issue.unwrap();
+        assert_eq!(issue.line, 3);
+        assert_eq!(issue.reason, "right trim can join YAML lines");
+        assert!(issue.hint().contains("-}}"));
+    }
+}

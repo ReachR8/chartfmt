@@ -88,7 +88,16 @@ fn process(
     } else {
         src = fs::read_to_string(name)?;
     }
-    let report = chartfmt::analyze_with(&src, config);
+    let report = if directory
+        && Path::new(name)
+            .file_name()
+            .and_then(|s| s.to_str())
+            .is_some_and(|s| s.starts_with('_') && s.ends_with(".tpl"))
+    {
+        chartfmt::analyze_chart_helper(&src, config)
+    } else {
+        chartfmt::analyze_with(&src, config)
+    };
     let output = &report.output;
     let changed = *output != src;
     let status = if report.skipped {

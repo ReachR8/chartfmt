@@ -22,7 +22,13 @@ impl Diagnostic {
             "too many reachable branches" => {
                 "The 2,048-path limit was exceeded. Review independent conditionals or split independent resources into separate files."
             }
-            "right trim can join YAML lines" | "indent could join YAML lines" => {
+            "right trim can join YAML lines" => {
+                "Check helm template with the block enabled. If a newline is required, try replacing -}} with }} and render again."
+            }
+            "literal text preserved outside helper definitions" => {
+                "Review text between helpers for stray comment markers. Only verified indentation inside helpers was formatted."
+            }
+            "indent could join YAML lines" => {
                 "Inspect the rendered line break around the trim marker with helm template."
             }
             "invalid or unsupported YAML" => {
