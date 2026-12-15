@@ -1,0 +1,23 @@
+{
+  "name": "prettier-plugin-chartfmt",
+  "version": "0.1.0",
+  "description": "Format Helm templates with chartfmt through Prettier 3",
+  "license": "Apache-2.0",
+  "type": "module",
+  "main": "./index.js",
+  "files": [
+    "index.js"
+  ],
+  "scripts": {
+    "test": "node --test"
+  },
+  "peerDependencies": {
+    "prettier": "^3.0.0"
+  },
+  "devDependencies": {
+    "prettier": "3.10.3"
+  },
+  "engines": {
+    "node": ">=20"
+  }
+}

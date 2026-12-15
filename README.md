@@ -26,6 +26,8 @@ cargo install chartfmt --locked
 
 Preview is the default. Only `--write` changes files. Helm is optional for normal use.
 
+[Set up VS Code, Zed, Vim, Neovim or the local Prettier 3 plugin](prettier-plugin/README.md).
+
 ## Installation
 
 For a Rust-free install, choose the matching binary from [GitHub Releases](https://github.com/ReachR8/chartfmt/releases) when available. Compare its SHA-256 with the release’s `SHA256SUMS`. Rename it to `chartfmt` (Windows uses `chartfmt.exe`), run `chmod +x chartfmt` on Linux or macOS and put it on your PATH.
@@ -71,7 +73,7 @@ Use `--config path/to/settings.toml` or `--config chartfmt.example.json` to over
 
 ## CI and pre-commit
 
-The following examples use the v0.13.0 tag and require that release to be published. The Action checks a single chart or file. It downloads the matching binary and verifies its SHA-256 with the release manifest. Use a GitHub-hosted runner with Bash, gh and OpenSSL.
+The following examples use the v0.14.0 tag and require that release to be published. The Action checks a single chart or file. It downloads the matching binary and verifies its SHA-256 with the release manifest. Use a GitHub-hosted runner with Bash, gh and OpenSSL.
 
 ```yaml
 name: Check charts
@@ -83,7 +85,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - uses: ReachR8/chartfmt@v0.13.0
+      - uses: ReachR8/chartfmt@v0.14.0
         with:
           path: charts/my-app
 ```
@@ -93,7 +95,7 @@ For pre-commit, install chartfmt on PATH and add the following to `.pre-commit-c
 ```yaml
 repos:
   - repo: https://github.com/ReachR8/chartfmt
-    rev: v0.13.0
+    rev: v0.14.0
     hooks:
       - id: chartfmt-check
 ```

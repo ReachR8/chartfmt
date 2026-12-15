@@ -12,6 +12,14 @@ jobs:
       - run: cargo fmt --check
       - run: cargo clippy --locked --all-targets -- -D warnings
       - run: cargo test --locked
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Test Prettier integration
+        run: |
+          cargo build --locked
+          npm ci --prefix prettier-plugin --ignore-scripts
+          PATH="$PWD/target/debug:$PATH" npm test --prefix prettier-plugin
       - name: Compare Helm manifests
         run: |
           archive=helm-v4.3.3-linux-amd64.tar.gz

@@ -6,7 +6,7 @@ inputs:
     default: '.'
   version:
     description: Release tag of the chartfmt binary
-    default: v0.13.0
+    default: v0.14.0
 runs:
   using: composite
   steps:

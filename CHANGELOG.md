@@ -1,6 +1,12 @@
 # Changelog
 
-## 0.13.0 (unreleased)
+## 0.14.0
+
+- Add an opt-in local Prettier 3 plugin for Helm templates and test it in CI.
+- Document VS Code, Zed, Vim and Neovim setup. The plugin requires chartfmt on PATH.
+- Update the GitHub Action default binary version to v0.14.0.
+
+## 0.13.0
 
 - Check 669 of 693 pinned files fully, with 9 partial and 15 skipped. Add Helm coverage for conditional keys, generated annotations and image pull secrets.
 - Handle additional helper pipelines, right trims, YAML anchors and wrapped single-quoted values. Stream validation for large unchanged templates.
