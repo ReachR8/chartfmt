@@ -189,74 +189,13 @@ pub fn format_with(src: &str, config: &Config) -> Result<String> {
         return multiline(src, &actions, config);
     }
     if !actions.is_empty()
-        && (src.contains(": |") || src.contains("- |"))
-        && let Some(result) = literal_blocks(src, config)?
+        && (src.contains(": |") || src.contains("- |") || src.contains(": ["))
+        && let Some(result) = protected_regions(src, config)?
     {
         return Ok(result);
     }
-    // Allow file boundaries, trims confined to one inline value, and
-    // contiguous actions whose intervening whitespace is already trimmed.
-    if actions.iter().any(|a| a.right) {
-        let mut trailing = true;
-        let mut next_nindent = false;
-        let mut next_control = false;
-        let mut next_left = false;
-        let mut next_content_col = None;
-        let leading = src
-            .lines()
-            .take_while(|s| {
-                s.trim().is_empty()
-                    || matches!(
-                        template::classify(s),
-                        Ok(Line::If | Line::Comment | Line::End)
-                    )
-            })
-            .count();
-        let root = src.lines().nth(leading).is_some_and(|s| {
-            s == "---" || s.starts_with('#') || s.starts_with(|c: char| c.is_ascii_alphanumeric())
-        });
-        for (i, line) in src
-            .lines()
-            .enumerate()
-            .collect::<Vec<_>>()
-            .into_iter()
-            .rev()
-        {
-            let kind = template::classify(line)?;
-            trailing &= line.trim().is_empty() || matches!(kind, Line::End);
-            if scan::scan(line)?.iter().any(|a| a.right)
-                && !(matches!(kind, Line::Inline(_))
-                    || next_left
-                        && matches!(
-                            kind,
-                            Line::If
-                                | Line::Range
-                                | Line::Comment
-                                | Line::Helper(_)
-                                | Line::End
-                                | Line::Else
-                        )
-                    || matches!(kind, Line::If | Line::Else | Line::End | Line::Comment)
-                        && !line.trim_start().starts_with("{{-")
-                        && next_content_col == Some(line.len() - line.trim_start().len())
-                    || trailing
-                    || i < leading && root
-                    || next_control
-                        && matches!(kind, Line::End | Line::If)
-                        && !line.trim_start().starts_with("{{-")
-                    || next_nindent && matches!(kind, Line::Comment | Line::If))
-            {
-                return Err("right trim can join YAML lines");
-            }
-            next_content_col = (!line.trim().is_empty() && !line.trim_start().starts_with("{{"))
-                .then_some(line.len() - line.trim_start().len());
-            if !line.trim().is_empty() {
-                next_left = line.trim_start().starts_with("{{- ");
-            }
-            next_control = matches!(kind, Line::If | Line::Range | Line::End | Line::Helper(_))
-                && line.starts_with("{{ ");
-            next_nindent = matches!(kind, Line::Helper(_)) && line.contains("| nindent ");
-        }
+    if actions.iter().any(|a| a.right) && trim_issue(src)?.is_some() {
+        return Err("right trim can join YAML lines");
     }
     let templated = !actions.is_empty();
     let fixed_columns = templated
@@ -466,28 +405,14 @@ pub fn format_with(src: &str, config: &Config) -> Result<String> {
 // Collapse newlines only in the analysis copy, then splice original action
 // bytes back by token position. Literal backtick strings stay opaque.
 fn multiline(src: &str, actions: &[scan::Action], config: &Config) -> Result<String> {
-    let mut flat = String::with_capacity(src.len());
-    let mut at = 0;
-    for a in actions {
-        flat.push_str(&src[at..a.offset]);
-        if a.text.contains('\n') {
-            if a.text.contains('`') && !a.body().starts_with("/*") {
-                return Err("multiline template action");
-            }
-            flat.push_str(&a.text.replace(['\r', '\n'], " "));
-        } else {
-            flat.push_str(a.text)
-        }
-        at = a.offset + a.text.len();
-    }
-    flat.push_str(&src[at..]);
+    let flat = flatten(src, actions)?;
     let formatted = format_with(&flat, config)?;
     let tokens = scan::scan(&formatted)?;
     if actions.len() != tokens.len() {
         return Err("multiline action count changed");
     }
     let mut out = String::with_capacity(formatted.len());
-    at = 0;
+    let mut at = 0;
     for (a, b) in actions.iter().zip(tokens) {
         if a.text.replace(['\r', '\n'], " ") != b.text || a.left != b.left || a.right != b.right {
             return Err("multiline action changed");
@@ -502,19 +427,37 @@ fn multiline(src: &str, actions: &[scan::Action], config: &Config) -> Result<Str
 
 // A literal scalar can contain its own template program (for example Redis ACLs).
 // Keep its bytes out of the YAML branch model only when controls are self-contained.
-fn literal_blocks(src: &str, config: &Config) -> Result<Option<String>> {
+fn protected_regions(src: &str, config: &Config) -> Result<Option<String>> {
     let lines: Vec<_> = src.split_inclusive('\n').collect();
     let mut masked = String::new();
     let mut protected = vec![false; lines.len()];
     let mut i = 0;
     while i < lines.len() {
         let header = lines[i].trim_end();
+        if let Some((_, value)) = mapping(header.trim_start())
+            && let Some(first) = value.strip_prefix('[')
+            && first.starts_with('"')
+            && first.ends_with('"')
+            && let Some(end) = template::flow_end(&lines, i, first)?
+        {
+            protected[i..=end].fill(true);
+            masked.push_str(&header[..header.len() - value.len()]);
+            masked.push_str("[]");
+            for raw in &lines[i..=end] {
+                masked.push_str(&raw[raw.trim_end_matches(['\r', '\n']).len()..]);
+            }
+            i = end + 1;
+            continue;
+        }
         masked.push_str(lines[i]);
         i += 1;
-        if header.contains("{{")
-            || !matches!(header.trim_start(), "- |" | "- |-" | "- |+")
-                && !matches!(mapping(header.trim_start()), Some((_, "|" | "|-" | "|+")))
-        {
+        let literal = if header.contains("{{") {
+            matches!(template::classify(header), Ok(Line::BlockKey))
+        } else {
+            matches!(header.trim_start(), "- |" | "- |-" | "- |+")
+                || matches!(mapping(header.trim_start()), Some((_, "|" | "|-" | "|+")))
+        };
+        if !literal {
             continue;
         }
         let col = header.len() - header.trim_start().len();
@@ -558,12 +501,18 @@ fn literal_blocks(src: &str, config: &Config) -> Result<Option<String>> {
         if !tokens.is_empty()
             && structure::blocks(&tokens).is_ok()
             && tokens.iter().all(|a| {
-                // A right trim must stop within the protected scalar, with
-                // indentation before the action left intact.
+                // A right trim must stay inside the scalar, meet a matching
+                // left trim or stop at EOF.
                 let confined = !a.left
                     && a.column > col
                     && !body[a.offset + a.text.len()..].trim_start().is_empty();
-                (!a.right || confined) && template::literal_action(a.body(), col)
+                let next = body[a.offset + a.text.len()..].trim_start();
+                let paired = next.starts_with("{{- ")
+                    || (next.is_empty()
+                        && lines
+                            .get(i)
+                            .is_none_or(|l| l.trim_start().starts_with("{{- end")));
+                (!a.right || confined || paired) && template::literal_action(a.body(), col)
             })
             && (outdented
                 || lines[start..i].iter().any(|s| {
@@ -607,13 +556,17 @@ fn literal_blocks(src: &str, config: &Config) -> Result<Option<String>> {
     Ok(Some(out))
 }
 
-// Restrict local edits to simple list entries and boolean mapping values.
+// Restrict local edits to simple list entries, boolean values and the
+// literal apiVersion/kind pair before any generated content.
 // Require identical indentation, keys, scalar spelling and parser events.
 fn simple_spacing_only(src: &str, out: &str) -> Result<bool> {
     if src.lines().count() != out.lines().count() {
         return Ok(false);
     }
-    for (before, after) in src.lines().zip(out.lines()) {
+    let mut lines = src.lines();
+    let header = matches!((lines.next().and_then(mapping), lines.next().and_then(mapping)),
+        (Some(("apiVersion",v)), Some(("kind",k))) if [v,k].iter().all(|s|!s.is_empty() && s.bytes().all(|c|c.is_ascii_alphanumeric() || b"._/-".contains(&c))));
+    for (index, (before, after)) in src.lines().zip(out.lines()).enumerate() {
         if before == after {
             continue;
         }
@@ -622,11 +575,12 @@ fn simple_spacing_only(src: &str, out: &str) -> Result<bool> {
         let Some((key, value)) = mapping(entry) else {
             return Ok(false);
         };
-        if (content == entry && !matches!(value, "true" | "false"))
+        let in_header = header && index < 2;
+        if (content == entry && !in_header && !matches!(value, "true" | "false"))
             || value.is_empty()
-            || !value
-                .bytes()
-                .all(|c| c.is_ascii_alphanumeric() || b"._-".contains(&c))
+            || !value.bytes().all(|c| {
+                c.is_ascii_alphanumeric() || b"._-".contains(&c) || (in_header && c == b'/')
+            })
             || !key
                 .bytes()
                 .all(|c| c.is_ascii_alphanumeric() || b"._-".contains(&c))
@@ -637,4 +591,90 @@ fn simple_spacing_only(src: &str, out: &str) -> Result<bool> {
         }
     }
     Ok(true)
+}
+
+fn flatten(src: &str, actions: &[scan::Action]) -> Result<String> {
+    let mut flat = String::with_capacity(src.len());
+    let mut at = 0;
+    for a in actions {
+        flat.push_str(&src[at..a.offset]);
+        if a.text.contains('\n') {
+            if a.text.contains('`') && !a.body().starts_with("/*") {
+                return Err("multiline template action");
+            }
+            flat.push_str(&a.text.replace(['\r', '\n'], " "));
+        } else {
+            flat.push_str(a.text)
+        }
+        at = a.offset + a.text.len();
+    }
+    flat.push_str(&src[at..]);
+    Ok(flat)
+}
+
+fn trim_issue(src: &str) -> Result<Option<usize>> {
+    // Allow file boundaries, trims confined to one inline value, and
+    // contiguous actions whose intervening whitespace is already trimmed.
+    let mut issue = None;
+    let mut trailing = true;
+    let mut next_nindent = false;
+    let mut next_control = false;
+    let mut next_left = false;
+    let mut next_content_col = None;
+    let leading = src
+        .lines()
+        .take_while(|s| {
+            s.trim().is_empty()
+                || matches!(
+                    template::classify(s),
+                    Ok(Line::If | Line::Comment | Line::End)
+                )
+        })
+        .count();
+    let root = src.lines().nth(leading).is_some_and(|s| {
+        s == "---" || s.starts_with('#') || s.starts_with(|c: char| c.is_ascii_alphanumeric())
+    });
+    for (i, line) in src
+        .lines()
+        .enumerate()
+        .collect::<Vec<_>>()
+        .into_iter()
+        .rev()
+    {
+        let kind = template::classify(line)?;
+        trailing &= line.trim().is_empty() || matches!(kind, Line::End);
+        if scan::scan(line)?.iter().any(|a| a.right)
+            && !(matches!(kind, Line::Inline(_))
+                || next_left
+                    && matches!(
+                        kind,
+                        Line::If
+                            | Line::Range
+                            | Line::Comment
+                            | Line::Helper(_)
+                            | Line::End
+                            | Line::Else
+                    )
+                || matches!(kind, Line::If | Line::Else | Line::End | Line::Comment)
+                    && !line.trim_start().starts_with("{{-")
+                    && next_content_col == Some(line.len() - line.trim_start().len())
+                || trailing
+                || i < leading && root
+                || next_control
+                    && matches!(kind, Line::End | Line::If)
+                    && !line.trim_start().starts_with("{{-")
+                || next_nindent && matches!(kind, Line::Comment | Line::If))
+        {
+            issue = Some(i + 1);
+        }
+        next_content_col = (!line.trim().is_empty() && !line.trim_start().starts_with("{{"))
+            .then_some(line.len() - line.trim_start().len());
+        if !line.trim().is_empty() {
+            next_left = line.trim_start().starts_with("{{- ");
+        }
+        next_control = matches!(kind, Line::If | Line::Range | Line::End | Line::Helper(_))
+            && line.starts_with("{{ ");
+        next_nindent = matches!(kind, Line::Helper(_)) && line.contains("| nindent ");
+    }
+    Ok(issue)
 }

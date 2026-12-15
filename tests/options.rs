@@ -180,6 +180,12 @@ fn large_template_states() {
     assert_eq!(chartfmt::format(&src).unwrap(), src);
     assert!(chartfmt::format(&src.replace("key15: no", "key15: no\n    bad: nested")).is_err());
     assert!(chartfmt::format(&src.replace("kind: Example", "kind:    Example")).is_err());
+    let manifest = src.replace("kind: Example", "apiVersion:   apps/v1\nkind:   Deployment");
+    assert_eq!(
+        chartfmt::format(&manifest).unwrap(),
+        manifest.replace(":   ", ": ")
+    );
+    assert!(chartfmt::format(&manifest.replace("apps/v1", "{{ .Values.version }}")).is_err());
 }
 #[test]
 fn preserve_commented_examples() {

@@ -104,44 +104,12 @@ fn single(src: &str, config: &Config) -> Report {
             }
         }
     }
-    // Physical lines inside a multiline comment are not separate actions.
-    let mut through = 0;
-    let mut starts = actions.iter().filter(|a| a.text.contains('\n')).peekable();
-    let line = src
-        .lines()
-        .enumerate()
-        .find_map(|(i, text)| {
-            let n = i + 1;
-            while let Some(a) = starts.next_if(|a| a.line == n) {
-                through = a.line + a.text.matches('\n').count();
-            }
-            (n > through && template::classify(text).err() == Some(reason)).then_some(n)
-        })
-        .or_else(|| {
-            if reason != "right trim can join YAML lines" {
-                return None;
-            }
-            // Prefer a double trim immediately followed by a literal mapping.
-            // A leading guard or license comment is rarely the offending line.
-            let mut trims = actions.iter().filter(|a| a.right);
-            let first = trims.clone().next()?;
-            let likely = trims.find(|a| {
-                a.left
-                    && !a.body().starts_with("/*")
-                    && src[a.offset + a.text.len()..]
-                        .trim_start()
-                        .lines()
-                        .next()
-                        .is_some_and(|line| mapping(line).is_some())
-            });
-            Some(likely.unwrap_or(first).line)
-        })
-        .unwrap_or_else(|| {
-            actions
-                .iter()
-                .find(|a| !a.body().starts_with("/*"))
-                .map_or(1, |a| a.line)
-        });
+    let line = locate(src, &actions, reason).unwrap_or_else(|| {
+        actions
+            .iter()
+            .find(|a| !a.body().starts_with("/*"))
+            .map_or(1, |a| a.line)
+    });
     if actions.is_empty()
         || matches!(
             reason,
@@ -277,4 +245,102 @@ fn documents(src: &str, config: &Config) -> Option<Report> {
         issue,
         skipped: issue.is_some() && !verified,
     })
+}
+
+// Match the formatter's logical line and translate it back to the source.
+fn locate(src: &str, actions: &[scan::Action], reason: &str) -> Option<usize> {
+    if reason == "multiline template action" {
+        return actions
+            .iter()
+            .find(|a| {
+                a.text.contains('\n') && a.text.contains('\x60') && !a.body().starts_with("/*")
+            })
+            .map(|a| a.line);
+    }
+    let flat = crate::flatten(src, actions).ok()?;
+    let n = if reason == "right trim can join YAML lines" {
+        crate::trim_issue(&flat).ok()??
+    } else {
+        flat.lines()
+            .position(|s| template::classify(s).err() == Some(reason))?
+            + 1
+    };
+    let mut original = n;
+    for a in actions {
+        if a.line >= original {
+            break;
+        }
+        original += a.text.matches('\n').count();
+    }
+    Some(original)
+}
+
+impl Diagnostic {
+    /// Bounded context for the CLI. Avoid printing string literal arguments.
+    pub fn action(&self, src: &str) -> Option<String> {
+        if self.reason == "unmatched comment terminator outside helper definitions" {
+            return Some("*/}}".into());
+        }
+        if !matches!(
+            self.reason,
+            "right trim can join YAML lines"
+                | "unsupported Helm action or whitespace trim"
+                | "unsupported helper pipeline or indentation"
+                | "multiple template actions on a line"
+                | "multiline template action"
+                | "action in block scalar"
+                | "indent could join YAML lines"
+        ) {
+            return None;
+        }
+        let actions = scan::scan(src).ok()?;
+        let mut names = Vec::new();
+        for a in actions
+            .iter()
+            .filter(|a| {
+                a.line == self.line && (self.reason != "right trim can join YAML lines" || a.right)
+            })
+            .take(3)
+        {
+            let body = action_summary(a.body());
+            names.push(format!(
+                "{{{{{} {body} {}}}}}",
+                if a.left { "-" } else { "" },
+                if a.right { "-" } else { "" }
+            ));
+        }
+        (!names.is_empty()).then(|| names.join(" "))
+    }
+}
+
+// Keep pipeline operators and function names after quoted arguments.
+fn action_summary(body: &str) -> String {
+    let mut quote = None;
+    let mut escape = false;
+    let mut text = String::new();
+    for c in body.chars() {
+        if let Some(q) = quote {
+            if escape {
+                escape = false;
+            } else if c == '\\' && q != '\x60' {
+                escape = true;
+            } else if c == q {
+                quote = None;
+            }
+        } else if matches!(c, '"' | '\'' | '\x60') {
+            quote = Some(c);
+            text.push('…');
+        } else if c.is_whitespace() {
+            if !text.ends_with(' ') {
+                text.push(' ');
+            }
+        } else if !c.is_control() {
+            text.push(c);
+        }
+        if text.len() >= 96 {
+            text.push('…');
+            break;
+        }
+    }
+    text
 }

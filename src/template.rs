@@ -161,6 +161,7 @@ fn expression(s: &str) -> bool {
                     | "coalesce"
                     | "tuple"
                     | "mustUniq"
+                    | "uniq"
                     | "genCA"
                     | "genSignedCert"
                     | "join"
@@ -223,6 +224,7 @@ fn scalar_action(s: &str) -> bool {
         || s.starts_with("template ") && s.contains("(tuple ")
         || s.starts_with("include ") && s.split_whitespace().nth(2).is_some_and(field)
         || s.starts_with(".Release.") && s.ends_with("| quote")
+        || s.starts_with("randAlphaNum ")
         || s.starts_with("coalesce ")
         || s.starts_with("sub ")
         || s.starts_with("mul ")
@@ -640,6 +642,13 @@ pub fn classify(line: &str) -> Result<Line, &'static str> {
                 Line::If
             });
         }
+        if !actions[0].left
+            && !actions[0].right
+            && matches!(words.as_slice(),["include", name, "." | "$"] if helper_name(name))
+            && prefix.len() <= 128
+        {
+            return Ok(Line::Helper(prefix.len()));
+        }
         if binding(action) {
             return Ok(Line::Comment);
         }
@@ -816,7 +825,13 @@ pub fn variants(src: &str, unchanged: bool) -> Result<Vec<String>, &'static str>
             .iter()
             .position(|(k, _)| matches!(k, Line::Range))
             .ok_or("tpl must occupy a complete document range")?;
-        let (prelude, range) = lines.split_at(start);
+        let (prelude, mut range) = lines.split_at(start);
+        while let [rest @ .., (Line::Yaml, text)] = range {
+            if !text.trim().is_empty() {
+                break;
+            }
+            range = rest;
+        }
         // Assignment-only setup may be conditional. It must end before
         // the document loop, with no emitted content except whitespace.
         let mut depth = 0usize;
@@ -1377,4 +1392,62 @@ fn helper_runs_respect_collection_boundaries() {
         8192
     );
     assert!(resolved.contains("labels:\n  chartfmt_helper: value\nother:"));
+}
+
+// Recognize a flow sequence with one quoted string per physical line.
+// A mandatory first item and leading commas keep every optional arm valid.
+pub(super) fn flow_end(
+    lines: &[&str],
+    start: usize,
+    first: &str,
+) -> Result<Option<usize>, &'static str> {
+    fn quoted(item: &str) -> Result<bool, &'static str> {
+        let mut value = String::new();
+        let mut pos = 0;
+        for a in crate::scan::scan(item)? {
+            if a.left || a.right || !scalar_action(a.body()) {
+                return Ok(false);
+            }
+            value.push_str(&item[pos..a.offset]);
+            value.push_str("chartfmt_value");
+            pos = a.offset + a.text.len();
+        }
+        value.push_str(&item[pos..]);
+        if !value.starts_with('"') || !value.ends_with('"') || value.matches('"').count() != 2 {
+            return Ok(false);
+        }
+        crate::validate(&value)?;
+        Ok(true)
+    }
+    if !quoted(first)? {
+        return Ok(None);
+    }
+    let col = lines[start].len() - lines[start].trim_start().len();
+    let mut depth = 0;
+    for (i, raw) in lines.iter().enumerate().skip(start + 1) {
+        let line = raw.trim();
+        if line == "]" && depth == 0 {
+            return Ok(Some(i));
+        }
+        if raw.len() - raw.trim_start().len() <= col {
+            break;
+        }
+        if let Some(item) = line.strip_prefix(',') {
+            if !quoted(item.trim_start())? {
+                break;
+            }
+        } else {
+            let actions = crate::scan::scan(line)?;
+            if !matches!(actions.as_slice(), [a] if a.text==line && !a.right) {
+                break;
+            }
+            match classify(line)? {
+                Line::If => depth += 1,
+                Line::Else | Line::ElseIf if depth > 0 => (),
+                Line::End if depth > 0 => depth -= 1,
+                _ => break,
+            }
+        }
+    }
+    Ok(None)
 }

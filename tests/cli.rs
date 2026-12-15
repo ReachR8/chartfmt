@@ -253,3 +253,43 @@ fn pipeline_spacing_preserves_actions() {
     assert_eq!(output, input.replace("   Pod", " Pod"));
     assert_eq!(chartfmt::format(&output).unwrap(), output);
 }
+
+#[test]
+fn incomplete_preview_and_action_context() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().join("templates");
+    fs::create_dir(&root).unwrap();
+    let skipped = root.join("limit.yaml");
+    let src = "{{- /*\nheader\n*/}}\n{{- if .Values.enabled -}}\nkind: Test\n{{- with .Values.limit -}}\nlimit: {{ . }}\n{{- end }}\n{{- end }}\n";
+    fs::write(&skipped, src).unwrap();
+    let preview = cli().arg(&skipped).output().unwrap();
+    assert!(preview.status.success());
+    assert_eq!(preview.stdout, src.as_bytes());
+    let err = String::from_utf8_lossy(&preview.stderr);
+    assert!(
+        err.contains("INCOMPLETE PREVIEW")
+            && err.contains(":6: skipped")
+            && err.contains("{{- with .Values.limit -}}"),
+        "{err}"
+    );
+    let partial = root.join("partial.yaml");
+    fs::write(
+        &partial,
+        "kind:   Pod\nmetadata:\n  name: {{ unknown \"literal argument\" . }}\n",
+    )
+    .unwrap();
+    let chart = cli().arg(dir.path()).output().unwrap();
+    let text = String::from_utf8_lossy(&chart.stdout);
+    assert!(
+        chart.status.success()
+            && text.contains("[INCOMPLETE: partial]")
+            && text.contains("[INCOMPLETE: skipped]")
+    );
+    let json = cli().arg("--json").arg(&partial).output().unwrap();
+    assert_eq!(json.status.code(), Some(2));
+    assert!(json.stderr.is_empty());
+    let report: serde_json::Value = serde_json::from_slice(&json.stdout).unwrap();
+    assert_eq!(report["files"][0]["action"], "{{ unknown … . }}");
+    assert_eq!(report["files"][0]["line"], 3);
+    assert!(!String::from_utf8_lossy(&json.stdout).contains("literal argument"));
+}

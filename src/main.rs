@@ -8,7 +8,7 @@ use tempfile::NamedTempFile;
 
 const HELP: &str =
     "Usage: chartfmt [--check | --write | --diff] [--config PATH] [--verbose] [--json] [FILE_OR_CHART ...]
-Preview one chart, file or stdin (default or -). Skip unsupported input unchanged.
+Preview one chart, file or stdin (default or -). Incomplete previews warn on stderr and exit 0. Use --check for CI.
 --config PATH  Override .chartfmt.toml discovery with a TOML or JSON file\n--diff     Show unified changes without writing
 --json     Machine-readable report (implies --check)
 --verbose  Explain file decisions on stderr
@@ -102,9 +102,18 @@ fn process(
     };
     match mode {
         Mode::Preview => {
+            if report.issue.is_some() {
+                eprintln!(
+                    "WARNING: INCOMPLETE PREVIEW ({status}) {name} — run --check for a strict result"
+                );
+            }
             let mut out = io::stdout().lock();
             if directory {
-                writeln!(out, "--- # {name}")?;
+                if report.issue.is_some() {
+                    writeln!(out, "--- # {name} [INCOMPLETE: {status}]")?;
+                } else {
+                    writeln!(out, "--- # {name}")?;
+                }
             }
             out.write_all(output.as_bytes())?;
             if directory && !output.ends_with('\n') {
@@ -124,11 +133,11 @@ fn process(
         _ => {}
     }
     Ok(
-        json!({"path":name,"status":status,"changed":changed,"line":report.issue.map(|d|d.line),"reason":report.issue.map(|d|d.reason),"hint":report.issue.map(|d|d.hint())}),
+        json!({"path":name,"status":status,"changed":changed,"action":report.issue.and_then(|d|d.action(&src)),"line":report.issue.map(|d|d.line),"reason":report.issue.map(|d|d.reason),"hint":report.issue.map(|d|d.hint())}),
     )
 }
 fn failure(file: &str, err: io::Error) -> Value {
-    json!({"path":file,"status":"failed","changed":false,"line":null,"reason":err.to_string(),"hint":null})
+    json!({"path":file,"status":"failed","changed":false,"action":null,"line":null,"reason":err.to_string(),"hint":null})
 }
 fn load_config(path: &Path) -> Result<chartfmt::Config, String> {
     let src = fs::read_to_string(path).map_err(|e| e.to_string())?;
@@ -306,6 +315,9 @@ fn main() -> ExitCode {
                     .map(|n| format!(":{n}"))
                     .unwrap_or_default();
                 eprintln!("{name}{loc}: {status} ({reason})");
+                if let Some(action) = row["action"].as_str() {
+                    eprintln!("  Action: {action}");
+                }
                 if let Some(hint) = row["hint"].as_str() {
                     eprintln!("  {hint}");
                 }
@@ -315,6 +327,15 @@ fn main() -> ExitCode {
                 eprintln!("{name}: {status}")
             }
         }
+    }
+    if mode == Mode::Preview
+        && rows
+            .iter()
+            .any(|row| matches!(row["status"].as_str(), Some("partial" | "skipped")))
+    {
+        eprintln!(
+            "INCOMPLETE PREVIEW — some input could not be formatted. Use --check to detect incomplete work (exit 2)."
+        );
     }
     let processed = totals["clean"].as_u64().unwrap() + totals["changed"].as_u64().unwrap();
     totals["discovered"] = json!(discovered);

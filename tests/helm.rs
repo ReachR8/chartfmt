@@ -843,3 +843,89 @@ fn generated_keys_and_sidecars() {
         );
     }
 }
+
+const PROXY: &str = r#"apiVersion:   v1
+kind: ConfigMap
+metadata:
+  name: demo
+  annotations:
+    {{ include "demo.annotation" . }}
+data:
+  {{ template "demo.key" . }}: |
+    [client]
+    host={{ .Values.host }}
+    {{- range $param := .Values.params }}
+    {{ $param }}
+    {{- end }}
+    {{- if .Values.enabled -}}
+    {{- template "demo.more" . -}}
+    {{- end -}}
+"#;
+const ARGS: &str = r#"apiVersion:   v1
+kind: Pod
+metadata:
+  name: demo
+spec:
+  containers:
+    - name: demo
+      args: ["{{ .Values.host }}:{{ .Values.port }}"
+             ,"--health-check"
+             {{- if .Values.enabled }}
+             ,"--private-ip"
+             {{- end }}
+             ]
+"#;
+
+#[test]
+fn conditional_argument_boundaries() {
+    for src in [ARGS.to_owned(), ARGS.replace('\n', "\r\n")] {
+        let expected = src.replace("   v1", " v1");
+        assert_eq!(chartfmt::format(&src).unwrap(), expected);
+        assert_eq!(chartfmt::format(&expected).unwrap(), expected);
+    }
+    for src in [
+        ARGS.replace(",\"--private", "\"--private"),
+        ARGS.replace("]\n", ""),
+        ARGS.replace("{{- end }}", "{{- end -}}"),
+    ] {
+        assert!(chartfmt::format(&src).is_err(), "{src}");
+    }
+    let extra = "{{- range .Values.extra }}\n---\n{{ tpl . $ }}\n{{- end }}\n\n";
+    assert_eq!(chartfmt::format(extra).unwrap(), extra);
+    assert!(chartfmt::format(&format!("{extra}other: value")).is_err());
+}
+
+#[test]
+#[ignore = "requires Helm"]
+fn config_block_and_conditional_args() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    fs::create_dir(root.join("templates")).unwrap();
+    fs::copy("tests/chart/Chart.yaml", root.join("Chart.yaml")).unwrap();
+    fs::write(
+        root.join("templates/_helpers.tpl"),
+        r#"{{ define "demo.key" }}my.cnf{{ end }}
+{{ define "demo.annotation" }}owner: demo{{ end }}
+{{ define "demo.more" }}
+    more=true{{ end }}"#,
+    )
+    .unwrap();
+    let path = root.join("templates/demo.yaml");
+    for src in [ARGS, PROXY] {
+        let out = chartfmt::format(src).unwrap();
+        assert_eq!(out, src.replace("   v1", " v1"));
+        for opts in [
+            "enabled=false,host=demo,port=80",
+            "enabled=true,host=demo,port=90,params={a,b}",
+        ] {
+            fs::write(&path, src).unwrap();
+            let before = YamlLoader::load_from_str(&render(root, opts)).unwrap();
+            assert_eq!(before.len(), 1);
+            fs::write(&path, &out).unwrap();
+            assert_eq!(
+                before,
+                YamlLoader::load_from_str(&render(root, opts)).unwrap()
+            );
+        }
+    }
+}
