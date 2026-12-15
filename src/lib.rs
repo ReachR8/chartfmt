@@ -188,6 +188,12 @@ pub fn format_with(src: &str, config: &Config) -> Result<String> {
     if actions.iter().any(|a| a.text.contains('\n')) {
         return multiline(src, &actions, config);
     }
+    if !actions.is_empty()
+        && (src.contains(": |") || src.contains("- |"))
+        && let Some(result) = literal_blocks(src, config)?
+    {
+        return Ok(result);
+    }
     // Allow file boundaries, trims confined to one inline value, and
     // contiguous actions whose intervening whitespace is already trimmed.
     if actions.iter().any(|a| a.right) {
@@ -199,7 +205,11 @@ pub fn format_with(src: &str, config: &Config) -> Result<String> {
         let leading = src
             .lines()
             .take_while(|s| {
-                s.trim().is_empty() || matches!(template::classify(s), Ok(Line::If | Line::Comment))
+                s.trim().is_empty()
+                    || matches!(
+                        template::classify(s),
+                        Ok(Line::If | Line::Comment | Line::End)
+                    )
             })
             .count();
         let root = src.lines().nth(leading).is_some_and(|s| {
@@ -289,7 +299,9 @@ pub fn format_with(src: &str, config: &Config) -> Result<String> {
         // Preserve wrapped plain text verbatim. The parser still checks
         // folding and the complete scalar on both sides of an edit.
         if plain.is_some_and(|base| col > base)
-            && content.starts_with(|c: char| c.is_alphanumeric())
+            && (content
+                .starts_with(|c: char| c.is_alphanumeric() || matches!(c, '(' | '"' | '\'' | '`'))
+                || content.starts_with("--"))
             && !content.contains("{{")
             && mapping(content).is_none()
         {
@@ -393,6 +405,11 @@ pub fn format_with(src: &str, config: &Config) -> Result<String> {
                 out.push(' ');
                 out.push_str(value)
             }
+        } else if item.is_none() && matches!(body, "|" | "|-" | "|+" | ">" | ">-" | ">+") {
+            block = Some(col);
+            out.push_str(body);
+        } else if matches!(body, "{}" | "[]") {
+            out.push_str(body);
         } else if item.is_some() && !line.contains("{{") {
             if body.starts_with(['|', '>']) {
                 block = Some(col);
@@ -423,7 +440,14 @@ pub fn format_with(src: &str, config: &Config) -> Result<String> {
         {
             return Err("template actions changed");
         }
-        let original = template::variants(src, false)?;
+        let original = match template::variants(src, false) {
+            Err("too many reachable branches") if simple_spacing_only(src, &out)? => {
+                template::variants(src, true)?;
+                template::variants(&out, true)?;
+                return Ok(out);
+            }
+            result => result?,
+        };
         let formatted = template::variants(&out, false)?;
         if original.len() != formatted.len() {
             return Err("branch count changed");
@@ -457,7 +481,7 @@ fn multiline(src: &str, actions: &[scan::Action], config: &Config) -> Result<Str
         at = a.offset + a.text.len();
     }
     flat.push_str(&src[at..]);
-    let formatted = format_with(&flat, config).map_err(|_| "unsupported multiline pipeline")?;
+    let formatted = format_with(&flat, config)?;
     let tokens = scan::scan(&formatted)?;
     if actions.len() != tokens.len() {
         return Err("multiline action count changed");
@@ -474,4 +498,143 @@ fn multiline(src: &str, actions: &[scan::Action], config: &Config) -> Result<Str
     }
     out.push_str(&formatted[at..]);
     Ok(out)
+}
+
+// A literal scalar can contain its own template program (for example Redis ACLs).
+// Keep its bytes out of the YAML branch model only when controls are self-contained.
+fn literal_blocks(src: &str, config: &Config) -> Result<Option<String>> {
+    let lines: Vec<_> = src.split_inclusive('\n').collect();
+    let mut masked = String::new();
+    let mut protected = vec![false; lines.len()];
+    let mut i = 0;
+    while i < lines.len() {
+        let header = lines[i].trim_end();
+        masked.push_str(lines[i]);
+        i += 1;
+        if header.contains("{{")
+            || !matches!(header.trim_start(), "- |" | "- |-" | "- |+")
+                && !matches!(mapping(header.trim_start()), Some((_, "|" | "|-" | "|+")))
+        {
+            continue;
+        }
+        let col = header.len() - header.trim_start().len();
+        let start = i;
+        let mut open = Vec::new();
+        let mut outdented = false;
+        while i < lines.len() {
+            let text = lines[i].trim();
+            let indent = lines[i].len() - lines[i].trim_start().len();
+            if !text.is_empty() && indent <= col {
+                // Some scripts place their non-emitting control lines at column zero.
+                // Never consume a sibling action at the header's own indentation.
+                if indent >= col || !text.starts_with("{{- ") {
+                    break;
+                }
+                let controls = scan::scan(text)?;
+                let [control] = controls.as_slice() else {
+                    break;
+                };
+                if control.text != text {
+                    break;
+                }
+                match control.body().split_whitespace().next() {
+                    Some("if" | "range" | "with") => open.push(i),
+                    Some("else") if !open.is_empty() => (),
+                    Some("end") if !open.is_empty() => {
+                        open.pop();
+                    }
+                    _ => break,
+                }
+                outdented = true;
+            }
+            i += 1;
+        }
+        // An unclosed guard belongs to the surrounding YAML, not the scalar.
+        if let Some(first) = open.first() {
+            i = *first;
+        }
+        let body = lines[start..i].concat();
+        let tokens = scan::scan(&body)?;
+        if !tokens.is_empty()
+            && structure::blocks(&tokens).is_ok()
+            && tokens.iter().all(|a| {
+                // A right trim must stop within the protected scalar, with
+                // indentation before the action left intact.
+                let confined = !a.left
+                    && a.column > col
+                    && !body[a.offset + a.text.len()..].trim_start().is_empty();
+                (!a.right || confined) && template::literal_action(a.body(), col)
+            })
+            && (outdented
+                || lines[start..i].iter().any(|s| {
+                    s.contains("{{")
+                        && (!s.trim_start().starts_with("{{") || s.matches("{{").count() > 1)
+                }))
+        {
+            protected[start..i].fill(true);
+            for line in &lines[start..i] {
+                if outdented
+                    && line.trim_start().starts_with("{{- ")
+                    && line.len() - line.trim_start().len() < col
+                {
+                    masked.push_str(&line[line.trim_end().len()..]);
+                } else {
+                    masked.push_str(&line.replace("{{", "__"));
+                }
+            }
+        } else {
+            masked.push_str(&body);
+        }
+    }
+    if !protected.contains(&true) {
+        return Ok(None);
+    }
+    let formatted = format_with(&masked, config)?;
+    if formatted.split_inclusive('\n').count() != lines.len() {
+        return Err("literal scalar line count changed");
+    }
+    let mut out = String::new();
+    for ((old, new), keep) in lines
+        .iter()
+        .zip(formatted.split_inclusive('\n'))
+        .zip(protected)
+    {
+        if !keep && old.len() - old.trim_start().len() != new.len() - new.trim_start().len() {
+            return Err("literal scalar indentation changed");
+        }
+        out.push_str(if keep { old } else { new });
+    }
+    Ok(Some(out))
+}
+
+// Restrict local edits to simple list entries and boolean mapping values.
+// Require identical indentation, keys, scalar spelling and parser events.
+fn simple_spacing_only(src: &str, out: &str) -> Result<bool> {
+    if src.lines().count() != out.lines().count() {
+        return Ok(false);
+    }
+    for (before, after) in src.lines().zip(out.lines()) {
+        if before == after {
+            continue;
+        }
+        let content = before.trim_start();
+        let entry = content.strip_prefix("- ").unwrap_or(content);
+        let Some((key, value)) = mapping(entry) else {
+            return Ok(false);
+        };
+        if (content == entry && !matches!(value, "true" | "false"))
+            || value.is_empty()
+            || !value
+                .bytes()
+                .all(|c| c.is_ascii_alphanumeric() || b"._-".contains(&c))
+            || !key
+                .bytes()
+                .all(|c| c.is_ascii_alphanumeric() || b"._-".contains(&c))
+            || after != format!("{}{key}: {value}", &before[..before.len() - entry.len()])
+            || events(before)? != events(after)?
+        {
+            return Ok(false);
+        }
+    }
+    Ok(true)
 }

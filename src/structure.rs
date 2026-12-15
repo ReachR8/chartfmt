@@ -13,6 +13,14 @@ pub struct Block<'a> {
     pub branches: Vec<usize>,
 }
 
+// Go's lexer accepts a field immediately after a control keyword.
+pub(crate) fn compact_control(body: &str) -> Option<(&'static str, &str)> {
+    ["if", "with", "range"].into_iter().find_map(|keyword| {
+        let rest = body.strip_prefix(keyword)?;
+        rest.starts_with('.').then_some((keyword, rest))
+    })
+}
+
 pub fn blocks<'a>(actions: &'a [Action<'a>]) -> Result<Vec<Block<'a>>, Diagnostic> {
     let mut blocks: Vec<Block> = vec![];
     let mut stack: Vec<usize> = vec![];
@@ -27,9 +35,11 @@ pub fn blocks<'a>(actions: &'a [Action<'a>]) -> Result<Vec<Block<'a>>, Diagnosti
         }
         let mut words = body.split_whitespace();
         let head = words.next().ok_or_else(|| err("empty action"))?;
+        let compact = compact_control(body);
+        let head = compact.map_or(head, |(keyword, _)| keyword);
         match head {
             "if" | "with" | "range" | "define" | "block" => {
-                if words.next().is_none() {
+                if compact.is_none() && words.next().is_none() {
                     return Err(err("missing block argument"));
                 }
                 if stack.len() >= 128 {

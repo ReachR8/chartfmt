@@ -104,10 +104,44 @@ fn single(src: &str, config: &Config) -> Report {
             }
         }
     }
+    // Physical lines inside a multiline comment are not separate actions.
+    let mut through = 0;
+    let mut starts = actions.iter().filter(|a| a.text.contains('\n')).peekable();
     let line = src
         .lines()
-        .position(|s| template::classify(s).is_err())
-        .map_or_else(|| actions.first().map_or(1, |a| a.line), |i| i + 1);
+        .enumerate()
+        .find_map(|(i, text)| {
+            let n = i + 1;
+            while let Some(a) = starts.next_if(|a| a.line == n) {
+                through = a.line + a.text.matches('\n').count();
+            }
+            (n > through && template::classify(text).err() == Some(reason)).then_some(n)
+        })
+        .or_else(|| {
+            if reason != "right trim can join YAML lines" {
+                return None;
+            }
+            // Prefer a double trim immediately followed by a literal mapping.
+            // A leading guard or license comment is rarely the offending line.
+            let mut trims = actions.iter().filter(|a| a.right);
+            let first = trims.clone().next()?;
+            let likely = trims.find(|a| {
+                a.left
+                    && !a.body().starts_with("/*")
+                    && src[a.offset + a.text.len()..]
+                        .trim_start()
+                        .lines()
+                        .next()
+                        .is_some_and(|line| mapping(line).is_some())
+            });
+            Some(likely.unwrap_or(first).line)
+        })
+        .unwrap_or_else(|| {
+            actions
+                .iter()
+                .find(|a| !a.body().starts_with("/*"))
+                .map_or(1, |a| a.line)
+        });
     if actions.is_empty()
         || matches!(
             reason,

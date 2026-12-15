@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.15.0
+
+- Process 674 of 693 pinned files fully, with 4 partial and 15 skipped.
+- Handle inline with blocks, generated keys, repeated documents, embedded scripts and sidecars. Check simple spacing edits in large templates.
+- Report discovered and fully processed counts separately. Distinguish missing inputs from missing templates directories.
+- Make --json imply --check and improve trim diagnostics.
+- Document first-run checks and reproducible Helm comparisons.
+
 ## 0.14.0
 
 - Add an opt-in local Prettier 3 plugin for Helm templates and test it in CI.

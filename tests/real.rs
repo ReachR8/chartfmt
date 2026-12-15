@@ -89,7 +89,7 @@ fn actual_templates() {
         let (args, alt) = match chart {
             "prometheus-node-exporter" => (
                 "serviceAccount.create=true,rbac.create=true",
-                "serviceAccount.imagePullSecrets[0].name=registry",
+                "serviceAccount.imagePullSecrets[0].name=registry,sidecars[0].name=probe,sidecars[0].image=probe:1",
             ),
             "external-secrets" => ("webhook.create=true", "webhook.annotations.owner=test"),
             "podinfo" => (

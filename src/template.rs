@@ -15,6 +15,8 @@ pub enum Line {
     Dynamic,
     Inline(usize),
     MapEntry,
+    MapKey,
+    IndentedKey(usize),
     PrintedEntry(usize),
     FieldEntry,
     BlockKey,
@@ -100,6 +102,15 @@ fn expression(s: &str) -> bool {
                     | "true"
                     | "false"
                     | "int"
+                    | "int64"
+                    | "add"
+                    | "sub"
+                    | "mul"
+                    | "div"
+                    | "mod"
+                    | "floor"
+                    | "add1"
+                    | "pick"
                     | "default"
                     | "quote"
                     | "include"
@@ -205,9 +216,20 @@ fn binding(s: &str) -> bool {
 
 fn scalar_action(s: &str) -> bool {
     if (s.starts_with("include ")
-        && (s.contains("(list ") || s.contains("(dict ") || s.contains("(print "))
+        && (s.contains("(list ")
+            || s.contains("(dict ")
+            || s.contains("( dict ")
+            || s.contains("(print "))
         || s.starts_with("template ") && s.contains("(tuple ")
         || s.starts_with("include ") && s.split_whitespace().nth(2).is_some_and(field)
+        || s.starts_with(".Release.") && s.ends_with("| quote")
+        || s.starts_with("coalesce ")
+        || s.starts_with("sub ")
+        || s.starts_with("mul ")
+        || s.starts_with("(first ")
+        || s.starts_with("(tpl ")
+        || s.starts_with("(add ")
+        || s.starts_with("add1 ")
         || s.starts_with("join ")
         || s.starts_with("lower ")
         || s.starts_with("upper ")
@@ -244,11 +266,69 @@ fn scalar_action(s: &str) -> bool {
         _ => false,
     }
 }
+fn key_variable(name: &str) -> Option<&str> {
+    let name = name.trim();
+    let name = name.strip_prefix("print ").unwrap_or(name).trim();
+    let var = name.strip_prefix('$')?;
+    (!var.is_empty() && var.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'_')).then_some(name)
+}
+
 pub fn classify(line: &str) -> Result<Line, &'static str> {
     let Some((prefix, rest)) = line.split_once("{{") else {
         return Ok(Line::Yaml);
     };
     let actions = crate::scan::scan(line)?;
+    if let [a] = actions.as_slice()
+        && prefix.trim_start().starts_with('#')
+        && !a.left
+        && !a.right
+        && a.body().strip_prefix('$').is_some_and(|name| {
+            !name.is_empty() && name.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'_')
+        })
+    {
+        return Ok(Line::Comment);
+    }
+    if let [a] = actions.as_slice()
+        && a.left
+        && !a.right
+        && prefix.trim().is_empty()
+        && let Some((name, width)) = a.body().rsplit_once("| nindent ")
+        && let Ok(width @ 1..=128) = width.parse::<usize>()
+        && key_variable(name).is_some()
+        && matches!(
+            line[a.column + a.text.len()..].trim_end(),
+            ":" | ": |" | ": |-" | ".json:" | ".yaml:"
+        )
+    {
+        return Ok(Line::IndentedKey(width));
+    }
+    // Quoted range keys can interpolate a name and an index. Check every
+    // literal segment so extra YAML cannot disappear into the projection.
+    if let [_, .., value] = actions.as_slice()
+        && prefix.trim_start() == "\""
+        && line[value.column + value.text.len()..].trim_end() == "\""
+        && actions.iter().all(|a| {
+            !a.left
+                && !a.right
+                && (scalar_action(a.body())
+                    || a.body().starts_with("(sub ") && expression(a.body()))
+        })
+    {
+        let keys = &actions[..actions.len() - 1];
+        let last = &keys[keys.len() - 1];
+        let suffix = &line[last.column + last.text.len()..value.column];
+        let literal = |s: &str| {
+            s.bytes()
+                .all(|c| c.is_ascii_alphanumeric() || b"-_.".contains(&c))
+        };
+        if suffix.strip_suffix("\": \"").is_some_and(literal)
+            && keys
+                .windows(2)
+                .all(|pair| literal(&line[pair[0].column + pair[0].text.len()..pair[1].column]))
+        {
+            return Ok(Line::MapEntry);
+        }
+    }
     if let [a] = actions.as_slice()
         && prefix.trim().is_empty()
         && !a.right
@@ -294,6 +374,13 @@ pub fn classify(line: &str) -> Result<Line, &'static str> {
         {
             return Ok(Line::TplDocument);
         }
+        if tail == ":"
+            && a.body().strip_prefix('$').is_some_and(|name| {
+                !name.is_empty() && name.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'_')
+            })
+        {
+            return Ok(Line::MapKey);
+        }
         if (field(a.body())
             || a.body().strip_prefix('$').is_some_and(|v| {
                 v.starts_with(|c: char| c.is_ascii_alphabetic() || c == '_')
@@ -335,12 +422,21 @@ pub fn classify(line: &str) -> Result<Line, &'static str> {
         && !value.right
         && prefix.trim().is_empty()
         && (field(key.body())
-            || key.body().strip_prefix('$').is_some_and(|v| {
-                !v.is_empty() && v.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_')
-            }))
+            || key
+                .body()
+                .strip_suffix(" | quote")
+                .unwrap_or(key.body())
+                .strip_prefix('$')
+                .is_some_and(|v| {
+                    !v.is_empty() && v.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_')
+                }))
         && line[key.column + key.text.len()..value.column].trim() == ":"
         && line[value.column + value.text.len()..].trim().is_empty()
-        && (value.body().ends_with("| quote") || value.body().ends_with("| b64enc"))
+        && (value.body().ends_with("| quote")
+            || value.body().ends_with("| b64enc")
+            || value
+                .body()
+                .starts_with("include \"common.secrets.lookup\" "))
         && expression(value.body())
     {
         return Ok(if field(key.body()) {
@@ -352,7 +448,7 @@ pub fn classify(line: &str) -> Result<Line, &'static str> {
     if let [a] = actions.as_slice()
         && !a.left
         && !a.right
-        && a.body().starts_with("include ")
+        && (a.body().starts_with("include ") || a.body().starts_with("template "))
         && expression(a.body())
     {
         let suffix = &line[a.column + a.text.len()..];
@@ -378,6 +474,22 @@ pub fn classify(line: &str) -> Result<Line, &'static str> {
         {
             return Ok(Line::TplDocument);
         }
+    }
+    // Left trim consumes the space after the dash. nindent must
+    // restore a child value deeper than the sequence marker.
+    if let [a] = actions.as_slice()
+        && a.left
+        && !a.right
+        && prefix.trim() == "-"
+        && line.ends_with(a.text)
+        && let Some((pipeline, width)) = a.body().rsplit_once("| nindent ")
+        && pipeline.starts_with("toYaml ")
+        && expression(pipeline)
+        && width
+            .parse::<usize>()
+            .is_ok_and(|n| n <= 128 && n > prefix.len() - prefix.trim_start().len())
+    {
+        return Ok(Line::Dynamic);
     }
     // Dynamic values may generate several YAML lines. Never edit their source line.
     let content = line
@@ -444,7 +556,11 @@ pub fn classify(line: &str) -> Result<Line, &'static str> {
     {
         let tests = actions
             .iter()
-            .filter(|a| a.body().starts_with("if ") || a.body().starts_with("else if "))
+            .filter(|a| {
+                a.body().starts_with("if ")
+                    || a.body().starts_with("with ")
+                    || a.body().starts_with("else if ")
+            })
             .count();
         if tests > 0 && tests <= 10 {
             crate::structure::blocks(&actions).map_err(|e| e.reason)?;
@@ -514,6 +630,15 @@ pub fn classify(line: &str) -> Result<Line, &'static str> {
                 return Ok(Line::Helper(n));
             }
             return Err("unsupported helper pipeline or indentation");
+        }
+        if let Some((control, field)) = crate::structure::compact_control(action)
+            && expression(field)
+        {
+            return Ok(if control == "range" {
+                Line::Range
+            } else {
+                Line::If
+            });
         }
         if binding(action) {
             return Ok(Line::Comment);
@@ -655,9 +780,16 @@ pub fn variants(src: &str, unchanged: bool) -> Result<Vec<String>, &'static str>
                 }
                 bindings.push(binding);
             }
-            Line::BlockKey => {
+            Line::BlockKey | Line::MapKey | Line::IndentedKey(_) => {
                 let actions = crate::scan::scan(s)?;
                 let var = actions[0].body();
+                let var = if matches!(kind, Line::IndentedKey(_)) {
+                    var.split_once('|')
+                        .and_then(|(name, _)| key_variable(name))
+                        .ok_or("invalid generated key")?
+                } else {
+                    var
+                };
                 if var.starts_with('$') && !bindings.iter().flatten().any(|key| key == var) {
                     return Err("dynamic block key requires a matching range binding");
                 }
@@ -823,18 +955,21 @@ pub fn variants(src: &str, unchanged: bool) -> Result<Vec<String>, &'static str>
                         let body = out[start..].trim_start();
                         if !body.is_empty()
                             && !body.starts_with("---\n")
-                            && !body.starts_with("- ")
-                            && !body.starts_with("chartfmt_dynamic_key: ")
+                            // Helm charts also put separators after each resource.
+                            // Repetition must start at a document boundary in every path.
+                            && !(body.starts_with("apiVersion: ") && body.ends_with("\n---\n") && (out[..start].trim().is_empty() || out[..start].trim_end().lines().next_back() == Some("---")))
+                            && !body.starts_with("- ") && !body.starts_with("-\n")
+                            && !body.starts_with("chartfmt_dynamic_key: ") && !body.starts_with("chartfmt_dynamic_key:\n")
                         {
                             return Err("range must generate list items or dynamic keys");
                         }
                         if repeat {
-                            if out.len().saturating_add(body.len()) > budget {
+                            if out.len().saturating_add(out.len() - start) > budget {
                                 return Err("large template expansion");
                             }
-                            if body.starts_with("chartfmt_dynamic_key: ") {
+                            if body.starts_with("chartfmt_dynamic_key:") {
                                 let repeated = out[start..]
-                                    .replace("chartfmt_dynamic_key: ", "chartfmt_second_key: ");
+                                    .replace("chartfmt_dynamic_key:", "chartfmt_second_key:");
                                 out.push_str(&repeated);
                             } else {
                                 out.extend_from_within(start..);
@@ -894,6 +1029,18 @@ pub fn variants(src: &str, unchanged: bool) -> Result<Vec<String>, &'static str>
                     }
                     out.push_str(&" ".repeat(n));
                     out.push_str("chartfmt_dynamic_key: \"value\"\n");
+                }
+                Line::IndentedKey(width) if active => {
+                    let (_, indicator) =
+                        s.rsplit_once(':').ok_or("missing dynamic key separator")?;
+                    out.push_str(&" ".repeat(width));
+                    out.push_str("chartfmt_dynamic_key:");
+                    out.push_str(indicator);
+                    out.push('\n');
+                }
+                Line::MapKey if active => {
+                    out.push_str(&s[..s.len() - s.trim_start().len()]);
+                    out.push_str("chartfmt_dynamic_key:\n");
                 }
                 Line::MapEntry | Line::FieldEntry if active => {
                     if matches!(kind, Line::MapEntry)
@@ -957,7 +1104,11 @@ fn inline(line: &str, mut mask: usize) -> Result<String, &'static str> {
             out.push_str(literal)
         }
         let body = a.body();
-        if body.strip_prefix("if ").is_some_and(expression) {
+        if body
+            .strip_prefix("if ")
+            .or_else(|| body.strip_prefix("with "))
+            .is_some_and(expression)
+        {
             stack.push((active, active && mask & 1 != 0));
             active &= mask & 1 != 0;
             mask >>= 1;
@@ -1155,26 +1306,40 @@ fn resolve_helpers(src: String) -> String {
         return src;
     }
     let lines: Vec<_> = src.lines().collect();
+    // Track the nearest non-comment sibling from each direction. Scanning
+    // back through a long run of helpers for every marker was quadratic.
+    let mut sequence = vec![false; lines.len()];
+    let mut stack: Vec<(usize, bool)> = Vec::new();
+    for reverse in [false, true] {
+        stack.clear();
+        for offset in 0..lines.len() {
+            let i = if reverse {
+                lines.len() - 1 - offset
+            } else {
+                offset
+            };
+            let line = lines[i];
+            let body = line.trim_start();
+            if body.is_empty() || body.starts_with('#') {
+                continue;
+            }
+            let col = line.len() - body.len();
+            if body == "\0" {
+                let pos = stack.partition_point(|&(indent, _)| indent < col);
+                sequence[i] |= stack.get(pos) == Some(&(col, true));
+            } else {
+                while stack.last().is_some_and(|&(indent, _)| indent >= col) {
+                    stack.pop();
+                }
+                stack.push((col, body.starts_with("- ") || body == "-"));
+            }
+        }
+    }
     let mut out = String::with_capacity(src.len());
     for (i, &line) in lines.iter().enumerate() {
         if let Some(spaces) = line.strip_suffix('\0') {
-            let sibling = |s: &&&str| {
-                !s.trim().is_empty()
-                    && !s.trim_start().starts_with(['#', '\0'])
-                    && s.len() - s.trim_start().len() <= spaces.len()
-            };
-            let list = [
-                lines[..i].iter().rev().find(sibling),
-                lines[i + 1..].iter().find(sibling),
-            ]
-            .into_iter()
-            .flatten()
-            .any(|s| {
-                s.strip_prefix(spaces)
-                    .is_some_and(|b| b.starts_with("- ") || b == "-")
-            });
             out.push_str(spaces);
-            if list {
+            if sequence[i] {
                 out.push_str("- ")
             }
             out.push_str("chartfmt_helper: value");
@@ -1184,4 +1349,32 @@ fn resolve_helpers(src: String) -> String {
         out.push('\n');
     }
     out
+}
+
+pub(super) fn literal_action(body: &str, col: usize) -> bool {
+    if let Some((pipeline, width)) = body.rsplit_once("| nindent ") {
+        return expression(pipeline) && width.parse::<usize>().is_ok_and(|w| w > col && w <= 128);
+    }
+    body.strip_suffix("| quote").is_some_and(expression)
+        || matches!(body, "end" | "else")
+        || binding(body)
+        || ["if ", "with ", "range ", "else if "].iter().any(|prefix| {
+            body.strip_prefix(prefix)
+                .is_some_and(|arg| expression(arg) || binding(arg))
+        })
+        || (scalar_action(body) && !body.contains("indent"))
+}
+
+#[test]
+fn helper_runs_respect_collection_boundaries() {
+    let run = "  \0\n".repeat(4096);
+    let src = format!(
+        "items:\n{run}  # trailing example\n  - last\nlabels:\n  \0\nother:\n  - first\n{run}"
+    );
+    let resolved = resolve_helpers(src);
+    assert_eq!(
+        resolved.matches("  - chartfmt_helper: value\n").count(),
+        8192
+    );
+    assert!(resolved.contains("labels:\n  chartfmt_helper: value\nother:"));
 }

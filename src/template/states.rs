@@ -23,6 +23,13 @@ impl State {
         }
         let col = line.len() - body.len();
         let seq = body == "-" || body.starts_with("- ");
+        if matches!(body, "{}" | "[]") {
+            if !self.open || self.stack.last().is_none_or(|(c, _)| *c >= col) {
+                return Err("flow collection without parent");
+            }
+            self.open = false;
+            return Ok(());
+        }
         let kind = if seq {
             's'
         } else if body == "\0" {
@@ -121,7 +128,7 @@ pub(super) fn check(lines: &[(Line, &str)]) -> Result<Vec<String>> {
                         && entry.1 != "---"
                         && !matches!(
                             entry.0,
-                            Line::MapEntry | Line::Helper(_) | Line::PrintedEntry(_)
+                            Line::MapEntry | Line::MapKey | Line::Helper(_) | Line::PrintedEntry(_)
                         )
                     {
                         return Err("range shape");
@@ -161,7 +168,27 @@ pub(super) fn check(lines: &[(Line, &str)]) -> Result<Vec<String>> {
                 {
                     return Err("duplicate optional entry");
                 }
-                if s.trim_start().starts_with("- {{ toYaml ")
+                // Check a complete static block as one scalar. Its text can
+                // contain arbitrary shell syntax that has no YAML structure.
+                if matches!(k, Line::Yaml)
+                    && matches!(
+                        s.trim_start(),
+                        "- |" | "- |-" | "- |+" | "- >" | "- >-" | "- >+"
+                    )
+                {
+                    let col = s.len() - s.trim_start().len();
+                    let mut block = String::from(s);
+                    while let Some(&(Line::Yaml, next)) = lines.get(i) {
+                        if !next.trim().is_empty() && next.len() - next.trim_start().len() <= col {
+                            break;
+                        }
+                        block.push('\n');
+                        block.push_str(next);
+                        i += 1;
+                    }
+                    crate::validate(&block)?;
+                    choices.push(format!("{}- chartfmt_scalar", &s[..col]));
+                } else if s.trim_start().starts_with("- {{ toYaml ")
                     && s.contains("| nindent ")
                     && s.ends_with("| trim }}")
                 {
@@ -191,6 +218,14 @@ pub(super) fn check(lines: &[(Line, &str)]) -> Result<Vec<String>> {
             Line::NestedIndent(n) => {
                 choices.extend([String::new(), format!("{}\0", " ".repeat(n))])
             }
+            Line::MapKey => choices.push(format!(
+                "{}chartfmt_dynamic_key:",
+                &s[..s.len() - s.trim_start().len()]
+            )),
+            Line::FieldEntry => choices.push(format!(
+                "{}chartfmt_dynamic_key: value",
+                " ".repeat(s.len() - s.trim_start().len())
+            )),
             Line::MapEntry if frames.iter().any(|f| f.1) => choices.push(format!(
                 "{}key: value",
                 " ".repeat(s.len() - s.trim_start().len())

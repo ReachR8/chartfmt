@@ -251,3 +251,31 @@ fn preserved_yaml_and_invalid_boundaries() {
         assert!(chartfmt::format(bad).is_err(), "{bad}");
     }
 }
+
+#[test]
+fn large_sequence_spacing_and_scalar_contents() {
+    let mut src = String::from(
+        "spec:\n  args:\n    - |\n      echo {{ .Values.message }}\n      - name:    keep\n  env:\n",
+    );
+    for i in 0..16 {
+        src.push_str(&format!("    {{{{- if .Values.flag{i} }}}}\n    - name:  FLAG{i}\n      value: yes\n    {{{{- else }}}}\n    - name:  ALT{i}\n      value: no\n    {{{{- end }}}}\n"));
+    }
+    let expected = src
+        .replace("- name:  FLAG", "- name: FLAG")
+        .replace("- name:  ALT", "- name: ALT");
+    assert_eq!(chartfmt::format(&src).unwrap(), expected);
+    assert_eq!(chartfmt::format(&expected).unwrap(), expected);
+    assert!(chartfmt::format(&src.replace("value: no", "value: no\n        nested: bad")).is_err());
+}
+
+#[test]
+fn boolean_spacing_in_large_templates() {
+    let mut src = String::from("spec:\n  readOnly:   true\n");
+    for i in 0..16 {
+        src.push_str(&format!("  {{{{- if .Values.flag{i} }}}}\n  item{i}: yes\n  {{{{- else }}}}\n  item{i}: no\n  {{{{- end }}}}\n"));
+    }
+    let out = chartfmt::format(&src).unwrap();
+    assert_eq!(out, src.replace("   true", " true"));
+    assert_eq!(chartfmt::format(&out).unwrap(), out);
+    assert!(chartfmt::format(&src.replace("true", "true\n    child: bad")).is_err());
+}

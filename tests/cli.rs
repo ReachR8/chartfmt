@@ -139,7 +139,16 @@ fn preserve_tricky_actions() {
 fn directory_modes() {
     let dir = tempfile::tempdir().unwrap();
     let run = |flags: &[&str]| cli().args(flags).arg(dir.path()).output().unwrap();
-    assert_eq!(run(&["--check"]).status.code(), Some(2));
+    let missing = run(&["--check"]);
+    assert_eq!(missing.status.code(), Some(2));
+    assert!(String::from_utf8_lossy(&missing.stderr).contains("templates/"));
+    let absent = cli()
+        .arg("--check")
+        .arg(dir.path().join("absent"))
+        .output()
+        .unwrap();
+    assert_eq!(absent.status.code(), Some(2));
+    assert!(String::from_utf8_lossy(&absent.stderr).contains("input path does not exist"));
     let root = dir.path().join("templates");
     fs::create_dir_all(root.join("nested")).unwrap();
     let file = root.join("nested/test.yml");
@@ -151,9 +160,21 @@ fn directory_modes() {
     assert_eq!(fs::read_to_string(&file).unwrap(), "key:   x");
     let bad = root.join("bad.tpl");
     fs::write(&bad, "{{ bad").unwrap();
+    let report = run(&["--json"]);
+    assert_eq!(report.status.code(), Some(2));
+    assert_eq!(report.stdout, run(&["--check", "--json"]).stdout);
+    let data: serde_json::Value = serde_json::from_slice(&report.stdout).unwrap();
+    assert_eq!(
+        data["summary"],
+        serde_json::json!({"discovered":2,"processed":1,"changed":1,"skipped":1,"partial":0,"failed":0,"clean":0})
+    );
+    assert_eq!(fs::read_to_string(&file).unwrap(), "key:   x");
     let result = run(&["--write"]);
     assert_eq!(result.status.code(), Some(2));
-    assert!(String::from_utf8_lossy(&result.stderr).contains("1 checked, 1 skipped"));
+    assert!(
+        String::from_utf8_lossy(&result.stderr)
+            .contains("2 discovered, 1 fully processed, 1 skipped")
+    );
     assert_eq!(fs::read_to_string(&bad).unwrap(), "{{ bad");
     assert_eq!(fs::read_to_string(&file).unwrap(), "key: x");
 }

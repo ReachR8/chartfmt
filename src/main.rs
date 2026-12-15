@@ -10,7 +10,7 @@ const HELP: &str =
     "Usage: chartfmt [--check | --write | --diff] [--config PATH] [--verbose] [--json] [FILE_OR_CHART ...]
 Preview one chart, file or stdin (default or -). Skip unsupported input unchanged.
 --config PATH  Override .chartfmt.toml discovery with a TOML or JSON file\n--diff     Show unified changes without writing
---json     Machine-readable report with --check
+--json     Machine-readable report (implies --check)
 --verbose  Explain file decisions on stderr
 --version  Show version
 --check    Report files needing formatting without writing
@@ -205,6 +205,9 @@ fn main() -> ExitCode {
             _ => files.push(arg),
         }
     }
+    if json_output && mode == Mode::Preview {
+        mode = Mode::Check;
+    }
     if files.is_empty() {
         files.push("-".into())
     }
@@ -226,11 +229,39 @@ fn main() -> ExitCode {
     let mut summary = false;
     for input in files {
         let path = Path::new(&input);
-        let dir = path.is_dir();
+        let dir = if input == "-" {
+            false
+        } else {
+            match fs::metadata(path) {
+                Ok(meta) => meta.is_dir(),
+                Err(err) => {
+                    let err = if err.kind() == io::ErrorKind::NotFound {
+                        io::Error::new(err.kind(), "input path does not exist")
+                    } else {
+                        err
+                    };
+                    rows.push(failure(&input, err));
+                    continue;
+                }
+            }
+        };
         let mut paths = vec![];
         if dir {
             summary = true;
-            if let Err(e) = discover(&path.join("templates"), &mut paths) {
+            let templates = path.join("templates");
+            if let Err(e) = fs::symlink_metadata(&templates) {
+                let err = if e.kind() == io::ErrorKind::NotFound {
+                    io::Error::new(
+                        e.kind(),
+                        "expected a chart root with a templates/ directory",
+                    )
+                } else {
+                    e
+                };
+                rows.push(failure(&input, err));
+                continue;
+            }
+            if let Err(e) = discover(&templates, &mut paths) {
                 rows.push(failure(&input, e));
                 continue;
             }
@@ -252,6 +283,7 @@ fn main() -> ExitCode {
             jobs.push((file, dir, settings));
         }
     }
+    let discovered = jobs.len();
     for (file, dir, settings) in jobs {
         rows.push(process(&file, mode, dir, &settings).unwrap_or_else(|e| failure(&file, e)));
     }
@@ -284,6 +316,9 @@ fn main() -> ExitCode {
             }
         }
     }
+    let processed = totals["clean"].as_u64().unwrap() + totals["changed"].as_u64().unwrap();
+    totals["discovered"] = json!(discovered);
+    totals["processed"] = json!(processed);
     if json_output {
         if writeln!(
             io::stdout(),
@@ -297,8 +332,7 @@ fn main() -> ExitCode {
     } else if summary || verbose {
         let count = |s: &str| totals[s].as_u64().unwrap();
         eprintln!(
-            "{} checked, {} skipped, {} clean, {} changed, {} partial, {} failed",
-            count("clean") + count("changed"),
+            "{discovered} discovered, {processed} fully processed, {} skipped, {} clean, {} changed, {} partial, {} failed",
             count("skipped"),
             count("clean"),
             count("changed"),

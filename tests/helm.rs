@@ -585,3 +585,261 @@ metadata:
         );
     }
 }
+
+const REGISTRY_ACL: &str = r#"{{- /*
+preserve this header
+*/}}
+{{- if and .Values.invalid .Values.other -}}
+{{ fail (printf "incompatible values") }}
+{{- end -}}
+apiVersion:   v1
+kind: ConfigMap
+metadata:
+  name: demo
+data:
+  image: "{{ with .Values.registry }}{{ . }}/{{ end }}{{ .Values.repo }}:{{ .Values.tag | default .Chart.AppVersion }}"
+  port: {{ coalesce
+      .Values.port 8080 | quote }}
+  users.acl: |-
+    user default {{ if .Values.password }}>{{ .Values.password }}{{ else }}nopass{{ end }}
+    {{- range .Values.users }}
+    user {{ . }} on
+    {{- end }}
+"#;
+
+#[test]
+fn registry_and_acl_layout() {
+    for src in [REGISTRY_ACL.to_owned(), REGISTRY_ACL.replace('\n', "\r\n")] {
+        let out = chartfmt::format(&src).unwrap();
+        assert_eq!(out, src.replace("   v1", " v1"));
+        assert_eq!(chartfmt::format(&out).unwrap(), out);
+    }
+    assert!(chartfmt::format(&REGISTRY_ACL.replace("{{ end }}", "")).is_err());
+    let bad = "{{- /*\nheader\n*/}}\nkey: {{ unknown . }}\n";
+    assert_eq!(chartfmt::analyze(bad).issue.unwrap().line, 4);
+}
+
+#[test]
+#[ignore = "requires Helm"]
+fn registry_and_acl_manifests() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    fs::create_dir(root.join("templates")).unwrap();
+    fs::copy("tests/chart/Chart.yaml", root.join("Chart.yaml")).unwrap();
+    let path = root.join("templates/demo.yaml");
+    for values in [
+        "repo=app,tag=test",
+        "registry=localhost,repo=app,port=9090,password=test,users={one,two}",
+    ] {
+        fs::write(&path, REGISTRY_ACL).unwrap();
+        let before = render(root, values);
+        fs::write(&path, chartfmt::format(REGISTRY_ACL).unwrap()).unwrap();
+        assert_eq!(
+            YamlLoader::load_from_str(&before).unwrap(),
+            YamlLoader::load_from_str(&render(root, values)).unwrap()
+        );
+    }
+}
+
+const REPEATED_DOCS: &str = r#"{{- range.Values.names }}
+apiVersion:    v1
+kind: ConfigMap
+metadata:
+  name: {{ . }}
+data:
+  script: |-
+    start
+{{- if $.Values.enabled }}
+    echo {{ . }}
+{{- else }}
+    skip
+{{- end }}
+    done
+---
+{{- end }}
+{{- with.Values.extra }}
+apiVersion:   v1
+kind: ConfigMap
+metadata:
+  name: {{ . }}
+---
+{{- end }}
+"#;
+
+#[test]
+fn document_loop_boundaries() {
+    for src in [
+        REPEATED_DOCS.to_owned(),
+        REPEATED_DOCS.replace('\n', "\r\n"),
+    ] {
+        let expected = src
+            .replace("apiVersion:    v1", "apiVersion: v1")
+            .replace("apiVersion:   v1", "apiVersion: v1");
+        let out = chartfmt::format(&src).unwrap();
+        assert_eq!(out, expected);
+        assert_eq!(chartfmt::format(&out).unwrap(), out);
+    }
+    for bad in [
+        REPEATED_DOCS.replace("---\n", ""),
+        format!("kind: Service\n{REPEATED_DOCS}"),
+        REPEATED_DOCS.replace("{{- end }}\n    done", "    done"),
+    ] {
+        assert!(chartfmt::format(&bad).is_err());
+    }
+}
+
+#[test]
+#[ignore = "requires Helm"]
+fn compact_controls_and_repeated_documents() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    fs::create_dir(root.join("templates")).unwrap();
+    fs::copy("tests/chart/Chart.yaml", root.join("Chart.yaml")).unwrap();
+    let path = root.join("templates/demo.yaml");
+    for (values, count) in [
+        ("enabled=false", 0),
+        ("names={one},enabled=false", 1),
+        ("names={one,two},enabled=true,extra=third", 3),
+    ] {
+        fs::write(&path, REPEATED_DOCS).unwrap();
+        let before = YamlLoader::load_from_str(&render(root, values)).unwrap();
+        assert_eq!(before.len(), count);
+        fs::write(&path, chartfmt::format(REPEATED_DOCS).unwrap()).unwrap();
+        assert_eq!(
+            before,
+            YamlLoader::load_from_str(&render(root, values)).unwrap()
+        );
+    }
+}
+
+const MONITOR: &str = r#"apiVersion:   v1
+kind: ConfigMap
+metadata:
+  name: demo
+data:
+  script: |-
+    ready
+    {{ if .Values.enabled -}}
+    echo {{ sub .Values.timeout 1 }}
+    {{- end }}
+    done
+  {{- range $name, $port := .Values.ports }}
+  "{{ $name }}-port": "{{ $port }}"
+  {{- end }}
+---
+apiVersion: monitoring.coreos.com/v1
+kind: ServiceMonitor
+metadata:
+  name: demo
+spec:
+  params:
+    {{- range $key, $values := .Values.params }}
+    {{ $key }}:
+      {{- range $values }}
+      - {{ . | quote }}
+      {{- end }}
+    {{- end }}
+"#;
+
+#[test]
+fn bound_keys_and_trim_boundaries() {
+    let expected = MONITOR.replace("   v1", " v1");
+    assert_eq!(chartfmt::format(MONITOR).unwrap(), expected);
+    assert_eq!(chartfmt::format(&expected).unwrap(), expected);
+    for src in [
+        MONITOR.replace("{{ $key }}:", "{{ $unbound }}:"),
+        MONITOR.replace("-port\":", "-port\": hidden:"),
+        MONITOR.replace("{{- end }}\n    done", "{{- end -}}\n  sibling: value"),
+    ] {
+        assert!(chartfmt::format(&src).is_err(), "{src}");
+    }
+    let unsafe_trim = "{{- /*\nlicense\n*/}}\n{{- if .Values.enabled }}\nkind:   Pod\n{{- with .Values.limit -}}\nlimit: {{ . }}\n{{- end }}\n{{- end }}\n";
+    let report = chartfmt::analyze(unsafe_trim);
+    assert!(report.skipped);
+    assert_eq!(report.output, unsafe_trim);
+    assert_eq!(report.issue.unwrap().line, 6);
+}
+
+#[test]
+#[ignore = "requires Helm"]
+fn nested_monitor_params_and_script() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    fs::create_dir(root.join("templates")).unwrap();
+    fs::copy("tests/chart/Chart.yaml", root.join("Chart.yaml")).unwrap();
+    let path = root.join("templates/demo.yaml");
+    for values in [
+        "enabled=false",
+        "enabled=true,timeout=20,ports.http=80,ports.https=443,params.module={a,b},params.target={host}",
+    ] {
+        fs::write(&path, MONITOR).unwrap();
+        let before = YamlLoader::load_from_str(&render(root, values)).unwrap();
+        assert_eq!(before.len(), 2);
+        fs::write(&path, chartfmt::format(MONITOR).unwrap()).unwrap();
+        assert_eq!(
+            before,
+            YamlLoader::load_from_str(&render(root, values)).unwrap()
+        );
+    }
+}
+
+const GENERATED_ENTRIES: &str = r#"apiVersion:    v1
+kind: Secret
+metadata:
+  name: demo
+stringData:
+{{- range $key, $value := .Values.entries }}
+{{- $key | nindent 2 }}: |
+  {{- $value | nindent 4 }}
+{{- end }}
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  name: demo
+spec:
+  containers:
+    - name: main
+      image: test
+    {{- range .Values.extra }}
+    - {{- toYaml . | nindent 6 }}
+    {{- end }}
+"#;
+
+#[test]
+fn generated_key_and_list_boundaries() {
+    let expected = GENERATED_ENTRIES.replace("    v1", " v1");
+    assert_eq!(chartfmt::format(GENERATED_ENTRIES).unwrap(), expected);
+    assert_eq!(chartfmt::format(&expected).unwrap(), expected);
+    for bad in [
+        GENERATED_ENTRIES.replace("$key |", "$unknown |"),
+        GENERATED_ENTRIES.replace("nindent 2", "nindent 0"),
+        GENERATED_ENTRIES.replace("nindent 6", "nindent 4"),
+        GENERATED_ENTRIES.replace("nindent 6 }}", "nindent 6 }} extra"),
+    ] {
+        assert!(chartfmt::format(&bad).is_err(), "{bad}");
+    }
+}
+
+#[test]
+#[ignore = "requires Helm"]
+fn generated_keys_and_sidecars() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    fs::create_dir(root.join("templates")).unwrap();
+    fs::copy("tests/chart/Chart.yaml", root.join("Chart.yaml")).unwrap();
+    let path = root.join("templates/demo.yaml");
+    for values in [
+        "enabled=false",
+        "entries.first=alpha,entries.second=beta,extra[0].name=probe,extra[0].image=test",
+    ] {
+        fs::write(&path, GENERATED_ENTRIES).unwrap();
+        let before = YamlLoader::load_from_str(&render(root, values)).unwrap();
+        assert_eq!(before.len(), 2);
+        fs::write(&path, chartfmt::format(GENERATED_ENTRIES).unwrap()).unwrap();
+        assert_eq!(
+            before,
+            YamlLoader::load_from_str(&render(root, values)).unwrap()
+        );
+    }
+}

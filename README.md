@@ -28,6 +28,19 @@ Preview is the default. Only `--write` changes files. Helm is optional for norma
 
 [Set up VS Code, Zed, Vim, Neovim or the local Prettier 3 plugin](prettier-plugin/README.md).
 
+## First run
+
+Start with a clean working tree and point chartfmt at a chart root containing `templates/`.
+
+```sh
+chartfmt ./my-chart --diff
+chartfmt ./my-chart --check --json
+```
+
+Both commands leave files untouched. Check exits 0 for clean files, 1 for pending edits and **2 for incomplete work or errors**. Look at each file's status and reason before running `chartfmt ./my-chart --write`. **A write can change files even when it exits 2.** For example, a chart with one fixable helper and one skipped template can have its helper rewritten. Review the result with `git diff`. Setting `partial_writes = false` protects partial files individually, while other files can still change.
+
+The summary counts files discovered during successful input traversal. Fully processed files are clean or changed. Partial and skipped files appear separately. Failures can also refer to input paths that could not be discovered. JSON uses `processed` for the fully processed count. The per-file `changed` flag includes proposed partial edits.
+
 ## Installation
 
 For a Rust-free install, choose the matching binary from [GitHub Releases](https://github.com/ReachR8/chartfmt/releases) when available. Compare its SHA-256 with the release’s `SHA256SUMS`. Rename it to `chartfmt` (Windows uses `chartfmt.exe`), run `chmod +x chartfmt` on Linux or macOS and put it on your PATH.
@@ -57,6 +70,19 @@ chartfmt --check demo-copy.yaml
 
 Preview accepts one file, chart root or stdin. Omit the path or use `-` for stdin alone. Check, diff and write accept multiple paths. Use `--` before paths beginning with a dash. Chart roots select .yaml, .yml, .tpl and .gotmpl files recursively under templates/ in sorted order. Pass Chart.yaml and values.yaml separately. Directory preview includes filename headers. Discovery errors and symlinks under templates stop discovery for that chart.
 
+## Verify rendered manifests with Helm
+
+Install Helm for this optional comparison. From a checkout, run the following in a fresh temporary directory containing a copy of `tests/chart` named `chart`.
+
+```sh
+helm template demo ./chart --set enabled=true,extra=false,title=example > before.yaml
+chartfmt ./chart --write
+helm template demo ./chart --set enabled=true,extra=false,title=example > after.yaml
+diff -u before.yaml after.yaml
+```
+
+For other charts, install their dependencies and supply all required values with the same test values file on both runs. Use fixed test passwords, existing Secret references or fixed test certificates where the chart supports them. Random passwords and generated certificates can change even on consecutive renders of the original chart. Render twice before formatting to identify that variation. Keep rendered secrets out of version control. The demo produces a spacing diff. Compare parsed YAML for whitespace-only differences and repeat with alternate values to exercise conditionals.
+
 ## Configuration
 
 Starting with v0.13.0, chartfmt searches from each file’s directory up through its parents and uses the nearest `.chartfmt.toml`. For stdin it starts in the working directory. Files in one invocation can use different settings. Config files do not merge.
@@ -73,7 +99,7 @@ Use `--config path/to/settings.toml` or `--config chartfmt.example.json` to over
 
 ## CI and pre-commit
 
-The following examples use the v0.14.0 tag and require that release to be published. The Action checks a single chart or file. It downloads the matching binary and verifies its SHA-256 with the release manifest. Use a GitHub-hosted runner with Bash, gh and OpenSSL.
+The following examples use the v0.15.0 tag and require that release to be published. The Action checks a single chart or file. It downloads the matching binary and verifies its SHA-256 with the release manifest. Use a GitHub-hosted runner with Bash, gh and OpenSSL.
 
 ```yaml
 name: Check charts
@@ -85,7 +111,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - uses: ReachR8/chartfmt@v0.14.0
+      - uses: ReachR8/chartfmt@v0.15.0
         with:
           path: charts/my-app
 ```
@@ -95,7 +121,7 @@ For pre-commit, install chartfmt on PATH and add the following to `.pre-commit-c
 ```yaml
 repos:
   - repo: https://github.com/ReachR8/chartfmt
-    rev: v0.14.0
+    rev: v0.15.0
     hooks:
       - id: chartfmt-check
 ```
@@ -114,7 +140,7 @@ repos:
 
 Check returns 1 for pending changes. Check, write and diff return 2 for incomplete work, taking priority over 1. Preview returns the original content for skips with a warning. Usage and I/O errors return 2. All other successful calls return 0.
 
-Use `--verbose` for per-file messages on stderr. With `--check --json`, stdout contains one object with `files`, `summary` and `exit_code`. Each file has a path, status, changed flag and nullable `line`, `reason` and `hint` fields. Line numbers are one-based and can point to the start of a construct when the failing branch cannot be isolated. The five status counts are mutually exclusive. Partial changes are included under partial.
+Use `--verbose` for per-file messages on stderr. With `--check --json` (or `--json` alone), stdout contains one object with `files`, `summary` and `exit_code`. Each file has a path, status, changed flag and nullable `line`, `reason` and `hint` fields. Line numbers are one-based and can point to the start of a construct when the failing branch cannot be isolated. For a possible joined line, inspect the indicated trim and the neighboring YAML. For example, a control line like `{{- with .Values.limit -}}` can remove both surrounding newlines and join the next key to the previous value. Render with the optional value populated to check that branch. The five status counts are mutually exclusive. Partial changes are included under partial.
 
 ## Compatibility
 
@@ -122,16 +148,19 @@ Use `--verbose` for per-file messages on stderr. With `--check --json`, stdout c
 |---|---|
 | Plain YAML mappings and lists | Configurable indentation and normalized separators |
 | Quoted keys, single-line flow collections, comments | Preserve spelling, collection interiors and comments |
-| Literal and folded blocks | Preserve body bytes and indentation |
+| Literal and folded blocks | Preserve body bytes and indentation. Self-contained template branches and loops in literal blocks stay opaque. |
+| Multiline actions and inline `with` values | Preserve action text and analyze the surrounding YAML, including both empty and populated inline branches |
 | Bare fields, named include/template calls, quoted interpolation, multiple scalar actions | Keep dynamic lines intact and compare YAML with placeholder values |
 | Simple quoted pipelines | Normalize surrounding YAML spacing while copying action bytes |
-| if, else if, else, with, comparisons and boolean expressions | Check bounded branch combinations |
+| if, else if, else, with, comparisons and boolean expressions | Check bounded branch combinations, including compact forms such as `with.Values.extra` |
+| Loops over Kubernetes resources | Recognize repeated documents that start with `apiVersion` at a document boundary and end with `---` |
+| Keys from a range | Preserve quoted keys with interpolated names and indices. Bare keys and keys indented with `nindent` must match a range key binding. |
 | Dynamic block keys | Preserve literal and folded scalar bodies under simple `.Values` keys and bound range keys, including .yaml, .yml and .json suffixes |
 | Standalone `tpl` | Recognize an entire range of documents separated by `---` with a single call or two conditional arms. Keep the source unchanged and use a placeholder for generated YAML. Runtime content still needs Helm verification. |
 | Simple anchors, aliases and merge keys | Preserve names and compare parsed YAML before and after edits |
 | Multiline single-quoted values | Keep indented continuation lines intact and reject ambiguous closing quotes |
-| Wrapped plain YAML values | Preserve indented alphanumeric continuation lines and verify the parsed scalar |
-| Leading right trim | Allow a leading guard before a column-one comment or document marker |
+| Wrapped plain YAML values | Preserve supported indented continuation lines, including parenthesized descriptions and quoted examples and verify the parsed scalar |
+| Leading right trim | Allow a leading guard before a root mapping, column-one comment or document marker |
 | Function calls | Recognize scalar `b64enc`, `and`, `or` and pipelines using `split` or `fromYamlArray` |
 | Variable bindings, parentheses and pipelines | Recognize common forms including `required`, `quote`, parenthesized `lookup` and compact `|nindent` without evaluating functions |
 | Single-line mapping values containing if/else/end | Check the possible branches while keeping the original line intact |
@@ -145,7 +174,7 @@ Use `--verbose` for per-file messages on stderr. With `--check --json`, stdout c
 
 Simple YAML templates containing only supported whole-value quote pipelines can be reindented. Templates with generated structure and files with block scalars retain leading columns. In dedicated helper files only leading spaces before standalone `{{-` actions can change. Each edit must preserve the exact action sequence and every literal segment after accounting for left trim. This checks source preservation without evaluating every helper. The formatter does not rewrite YAML-like text inside helper definitions. Input must be UTF-8. The formatter preserves line endings and the presence or absence of a final newline.
 
-The scanner records original action text, byte columns, line numbers and trim markers. A block stack checks nesting. YAML parser events must agree before and after a full YAML edit. When both single-line arms of an if/else produce identical YAML for validation, the checker visits that projection once. For trimmed include actions under a simple nested key, the action column must match the indent width. The checker models empty, inline and nested mapping output. The model skips decisions under inactive guards and checks up to 2,048 reachable paths within an 8 MiB expansion budget per side for edits. It checks unchanged inputs one projection at a time with a 64 MiB total work limit. When a template exceeds that path limit, the checker looks for consecutive optional fields with distinct simple keys at the same nested indentation. It checks these groups with all fields present and all absent instead of enumerating every subset. This applies to scalar projections and keys with one helper child. Unknown continuations or a possible deeper successor prevent grouping. For large templates that need no edits, the checker can also validate individual projected lines and track open mappings, sequences and pending values through branches. It merges matching states and checks ranges with zero, one and two iterations. Edits still require complete before and after projections. Helpers next to list items can contribute sequence elements. A single inline value can contain up to ten conditional decisions. It samples range repetition and substitutes values for dynamic output. It cannot guarantee equivalence for arbitrary Go templates or runtime inputs. The formatter is not a Helm validator.
+The scanner records original action text, byte columns, line numbers and trim markers. A block stack checks nesting. YAML parser events must agree before and after a full YAML edit. When both single-line arms of an if/else produce identical YAML for validation, the checker visits that projection once. For trimmed include actions under a simple nested key, the action column must match the indent width. The checker models empty, inline and nested mapping output. The model skips decisions under inactive guards and checks up to 2,048 reachable paths within an 8 MiB expansion budget per side for edits. It checks unchanged inputs one projection at a time with a 64 MiB total work limit. When a template exceeds that path limit, the checker looks for consecutive optional fields with distinct simple keys at the same nested indentation. It checks these groups with all fields present and all absent instead of enumerating every subset. This applies to scalar projections and keys with one helper child. Unknown continuations or a possible deeper successor prevent grouping. For large templates that need no edits, the checker can also validate individual projected lines and track open mappings, sequences and pending values through branches. It merges matching states and checks ranges with zero, one and two iterations. For templates above the path limit, chartfmt also accepts spacing edits in simple sequence entries and boolean fields, such as `readOnly:  true` to `readOnly: true`. It checks both versions with the same state tracking and compares YAML parser events for every changed entry. This exception requires simple keys and values, unchanged indentation and unchanged list markers. Helpers next to list items can contribute sequence elements. A single inline value can contain up to ten conditional decisions. It samples range repetition and substitutes values for dynamic output. It cannot guarantee equivalence for arbitrary Go templates or runtime inputs. The formatter is not a Helm validator.
 
 When full verification fails, partial mode can format a contiguous group of simple root-level scalar mappings before the first uncertain boundary, including after recognized leading guards or definitions. In templated streams, edits can resume in a new document after a standalone `---` outside actions, blocks and adjacent trim markers. Diagnostics identify the first incomplete document. Malformed block nesting, unfinished strings and unsafe boundary cases skip the file. The Rust library exposes `format` for full results only and `analyze` for CLI-style results with a diagnostic.
 
@@ -158,17 +187,19 @@ The original three-chart trial includes all 93 .yaml files. Full support grew fr
 | Original templates | 53 | 1 | 0 | 54 |
 | Original other YAML | 39 | 0 | 0 | 39 |
 | **Original total** | **92** | **1** | **0** | **93** |
-| Eight charts | 535 | 7 | 13 | 555 |
-| Twelve charts, templates | 389 | 9 | 8 | 406 |
+| Eight charts | 539 | 3 | 13 | 555 |
+| Twelve charts, templates | 394 | 4 | 8 | 406 |
 | Twelve charts, other YAML | 264 | 0 | 2 | 266 |
 | Twelve charts, helpers | 16 | 0 | 5 | 21 |
-| **Twelve charts, total** | **669** | **9** | **15** | **693** |
+| **Twelve charts, total** | **674** | **4** | **15** | **693** |
 
-Full coverage rose from 630 to 669 (96.5%) files across twelve charts. Coverage on the original eight rose from 503 to 535 (96.4%). The five remaining helper skips are four Markdown .gotmpl files and one External Secrets .tpl containing a stray comment terminator outside a definition.
+Full coverage rose from 630 to 674 (97.3%) files across twelve charts. Coverage on the original eight rose from 503 to 539 (97.1%). The five remaining helper skips are four Markdown .gotmpl files and one External Secrets .tpl containing a stray comment terminator outside a definition.
+
+The latest run skips cert-manager’s `templates/rbac.yaml` because a right trim could join YAML lines. Earlier runs reported this unchanged file as partial under a generic multiline diagnostic.
 
 Full counts include files already clean. Partial results never count as full. The expanded corpus counts .tpl and .gotmpl as helpers and separates YAML by whether it lives under templates/. Other YAML includes values, metadata, CI examples and test cases. The expanded trial includes the original charts.
 
-In one local Windows release run, check batches took 1,360 ms for the eight charts and 1,529 ms for all twelve. Timings vary by machine and cache state. Leading reasons for incomplete results were unsupported actions or trims (6), unsafe right trims (4) and branch limits (3). All 693 outputs were stable on a second pass.
+In one local Windows release run, check batches took 1,360 ms for the eight charts and 1,529 ms for all twelve. Timings vary by machine and cache state. All 693 outputs were stable on a second pass.
 
 ## Development and testing
 
