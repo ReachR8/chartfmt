@@ -110,9 +110,19 @@ pub(super) fn check(lines: &[(Line, &str)]) -> Result<Vec<String>> {
                                 && !s.trim_start().starts_with('#')
                         })
                         .ok_or("range")?;
-                    if !entry.1.trim_start().starts_with("- ")
+                    if matches!(entry.0, Line::End)
+                        && lines[i..]
+                            .iter()
+                            .take_while(|(k, _)| !matches!(k, Line::End))
+                            .all(|(k, s)| matches!(k, Line::Comment) || s.trim().is_empty())
+                    {
+                        // Assignment-only loops produce no YAML entries.
+                    } else if !entry.1.trim_start().starts_with("- ")
                         && entry.1 != "---"
-                        && !matches!(entry.0, Line::MapEntry)
+                        && !matches!(
+                            entry.0,
+                            Line::MapEntry | Line::Helper(_) | Line::PrintedEntry(_)
+                        )
                     {
                         return Err("range shape");
                     }
@@ -164,6 +174,20 @@ pub(super) fn check(lines: &[(Line, &str)]) -> Result<Vec<String>> {
                 }
             }
             Line::Helper(n) => choices.push(format!("{}\0", " ".repeat(n))),
+            Line::JoinedIndent(n)
+                if current
+                    .iter()
+                    .all(|st| !st.open && st.stack.last() == Some(&(n, 'm'))) =>
+            {
+                choices.extend([
+                    String::new(),
+                    format!("{}chartfmt_helper: value", " ".repeat(n)),
+                ])
+            }
+            Line::MappingIndent(n) => choices.extend([
+                String::new(),
+                format!("{}chartfmt_helper: value", " ".repeat(n)),
+            ]),
             Line::NestedIndent(n) => {
                 choices.extend([String::new(), format!("{}\0", " ".repeat(n))])
             }

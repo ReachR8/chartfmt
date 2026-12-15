@@ -1,13 +1,16 @@
 [package]
 name = "chartfmt"
-version = "0.12.0"
+version = "0.13.0"
 edition = "2024"
 license = "Apache-2.0"
-description = "A YAML formatter for Helm charts"
+description = "Format Helm charts while preserving Go template expressions and YAML values."
+keywords = ["helm", "kubernetes", "yaml", "formatter", "templates"]
+categories = ["command-line-utilities", "development-tools"]
 repository = "https://github.com/ReachR8/chartfmt"
 
 [dependencies]
 serde_json = "1.0.157"
 similar = "2"
 tempfile = "3.27.0"
+toml = "0.9"
 yaml-rust2 = { version = "0.13.2", default-features = false }

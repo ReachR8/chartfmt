@@ -1,0 +1,61 @@
+name: Release binaries
+on:
+  push:
+    tags: ['v*.*.*']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-latest
+            target: x86_64-unknown-linux-gnu
+            asset: chartfmt-linux-x86_64
+          - os: windows-latest
+            target: x86_64-pc-windows-msvc
+            asset: chartfmt-windows-x86_64.exe
+            suffix: .exe
+          - os: macos-latest
+            target: aarch64-apple-darwin
+            asset: chartfmt-macos-arm64
+          - os: macos-latest
+            target: x86_64-apple-darwin
+            asset: chartfmt-macos-x86_64
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - shell: bash
+        run: |
+          rustup target add "${{ matrix.target }}"
+          cargo build --locked --release --bin chartfmt --target "${{ matrix.target }}"
+          mkdir dist
+          cp "target/${{ matrix.target }}/release/chartfmt${{ matrix.suffix }}" "dist/${{ matrix.asset }}"
+          if [[ "$GITHUB_REF_TYPE" == tag ]]; then
+            version=$(cargo metadata --locked --no-deps --format-version 1 | jq -r '.packages[0].version')
+            [[ "$GITHUB_REF_NAME" == "v$version" ]] || exit 1
+          fi
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.asset }}
+          path: dist/*
+          if-no-files-found: error
+  draft:
+    if: github.ref_type == 'tag'
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+      - working-directory: dist
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          sha256sum chartfmt-* > SHA256SUMS
+          gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --verify-tag --draft --generate-notes chartfmt-* SHA256SUMS

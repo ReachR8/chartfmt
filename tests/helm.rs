@@ -541,3 +541,47 @@ spec:
         );
     }
 }
+#[test]
+#[ignore = "requires Helm"]
+fn conditional_keys_and_rendered_annotations() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    fs::create_dir(root.join("templates")).unwrap();
+    fs::copy("tests/chart/Chart.yaml", root.join("Chart.yaml")).unwrap();
+    let path = root.join("templates/demo.yaml");
+    let src = r#"apiVersion:   v1
+kind: ConfigMap
+metadata:
+  name: demo
+  annotations:
+    {{- range $k, $v := .Values.annotations }}
+      {{- $value := $v | quote }}
+      {{- printf "%s: %s" (tpl $k $) (tpl $value $) | nindent 4 }}
+    {{- end }}
+{{ if .Values.secret -}} stringData: {{- else -}} data: {{- end }}
+  title: "{{ if .Values.first }}one{{ else if .Values.second }}two{{ else }}fallback{{ end }}"
+  {{ if .Values.enabled -}}
+  extra:   "yes"
+  {{ end }}
+"#;
+    let out = chartfmt::format(src).unwrap();
+    assert_eq!(
+        out,
+        src.replace("   v1", " v1")
+            .replace("   \"yes\"", " \"yes\"")
+    );
+    assert_eq!(chartfmt::format(&out).unwrap(), out);
+    for args in [
+        "enabled=false",
+        "enabled=true,first=true,annotations.team=one",
+        "second=true,secret=true,annotations.owner=someone,annotations.team=two",
+    ] {
+        fs::write(&path, src).unwrap();
+        let before = render(root, args);
+        fs::write(&path, &out).unwrap();
+        assert_eq!(
+            YamlLoader::load_from_str(&before).unwrap(),
+            YamlLoader::load_from_str(&render(root, args)).unwrap()
+        );
+    }
+}

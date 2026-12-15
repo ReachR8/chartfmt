@@ -10,10 +10,12 @@ pub enum Line {
     Helper(usize),
     JoinedIndent(usize),
     NestedIndent(usize),
+    MappingIndent(usize),
     Yaml,
     Dynamic,
     Inline(usize),
     MapEntry,
+    PrintedEntry(usize),
     FieldEntry,
     BlockKey,
     TplDocument,
@@ -146,6 +148,10 @@ fn expression(s: &str) -> bool {
                     | "contains"
                     | "replace"
                     | "coalesce"
+                    | "tuple"
+                    | "mustUniq"
+                    | "genCA"
+                    | "genSignedCert"
                     | "join"
                     | "b64enc"
                     | "toPrettyJson"
@@ -200,6 +206,8 @@ fn binding(s: &str) -> bool {
 fn scalar_action(s: &str) -> bool {
     if (s.starts_with("include ")
         && (s.contains("(list ") || s.contains("(dict ") || s.contains("(print "))
+        || s.starts_with("template ") && s.contains("(tuple ")
+        || s.starts_with("include ") && s.split_whitespace().nth(2).is_some_and(field)
         || s.starts_with("join ")
         || s.starts_with("lower ")
         || s.starts_with("upper ")
@@ -243,6 +251,36 @@ pub fn classify(line: &str) -> Result<Line, &'static str> {
     let actions = crate::scan::scan(line)?;
     if let [a] = actions.as_slice()
         && prefix.trim().is_empty()
+        && !a.right
+        && line.trim() == a.text
+    {
+        let body = a.body();
+        if a.left
+            && !prefix.is_empty()
+            && matches!(
+                body,
+                "tpl . $" | "tpl (toYaml .) $" | "tpl (. | toYaml | nindent 0) $"
+            )
+        {
+            return Ok(Line::TplDocument);
+        }
+        if !a.left
+            && prefix.is_empty()
+            && body
+                .strip_prefix("toYaml ")
+                .is_some_and(|v| field(v) || v.strip_prefix('$').is_some_and(field))
+        {
+            return Ok(Line::Helper(0));
+        }
+        if a.left && matches!(body, "tpl (toYaml .) $ | nindent 0" | "tpl . $ | nindent 0") {
+            return Ok(Line::TplDocument);
+        }
+        if !a.left && body.strip_suffix(" | toJson").is_some_and(field) {
+            return Ok(Line::Helper(prefix.len()));
+        }
+    }
+    if let [a] = actions.as_slice()
+        && prefix.trim().is_empty()
         && !a.left
         && !a.right
     {
@@ -269,6 +307,28 @@ pub fn classify(line: &str) -> Result<Line, &'static str> {
         }
     }
     if let [key, value] = actions.as_slice()
+        && key.left
+        && !key.right
+        && !value.left
+        && !value.right
+        && prefix.trim().is_empty()
+        && key
+            .body()
+            .rsplit_once(" | nindent ")
+            .is_some_and(|(name, n)| {
+                name.starts_with('$')
+                    && expression(name)
+                    && n.parse::<usize>() == Ok(prefix.len())
+                    && !prefix.is_empty()
+            })
+        && line[key.column + key.text.len()..value.column].trim() == ":"
+        && line.ends_with(value.text)
+        && value.body().ends_with("| quote")
+        && expression(value.body())
+    {
+        return Ok(Line::MapEntry);
+    }
+    if let [key, value] = actions.as_slice()
         && !key.left
         && !key.right
         && !value.left
@@ -288,6 +348,36 @@ pub fn classify(line: &str) -> Result<Line, &'static str> {
         } else {
             Line::MapEntry
         });
+    }
+    if let [a] = actions.as_slice()
+        && !a.left
+        && !a.right
+        && a.body().starts_with("include ")
+        && expression(a.body())
+    {
+        let suffix = &line[a.column + a.text.len()..];
+        if prefix
+            .trim_start()
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b"./_-".contains(&b))
+            && let Some((tail, value)) = suffix.split_once(": ")
+            && tail
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b"./_-".contains(&b))
+        {
+            if matches!(value, "|" | "|-" | ">" | ">-") {
+                return Ok(Line::BlockKey);
+            }
+            if matches!(value, "\"true\"" | "\"false\"") {
+                return Ok(Line::FieldEntry);
+            }
+        }
+        if prefix.is_empty()
+            && suffix.is_empty()
+            && a.body().ends_with("(dict \"value\" . \"context\" $)")
+        {
+            return Ok(Line::TplDocument);
+        }
     }
     // Dynamic values may generate several YAML lines. Never edit their source line.
     let content = line
@@ -343,13 +433,18 @@ pub fn classify(line: &str) -> Result<Line, &'static str> {
         return Ok(Line::Dynamic);
     }
     if actions.len() > 1
-        && let Some((_, value)) = crate::mapping(content)
-        && value.contains("{{")
-        && !content[..content.len() - value.len()].contains("{{")
+        && (crate::mapping(content).is_some_and(|(_, v)| {
+            v.contains("{{") && !content[..content.len() - v.len()].contains("{{")
+        }) || line.trim_start().starts_with("- --")
+            || (actions[0].body().starts_with("if ")
+                && actions.last().is_some_and(|a| a.body() == "end")
+                && line.trim_end().ends_with("}}")
+                && line.contains(':')
+                && !actions[0].left))
     {
         let tests = actions
             .iter()
-            .filter(|a| a.body().starts_with("if "))
+            .filter(|a| a.body().starts_with("if ") || a.body().starts_with("else if "))
             .count();
         if tests > 0 && tests <= 10 {
             crate::structure::blocks(&actions).map_err(|e| e.reason)?;
@@ -384,7 +479,8 @@ pub fn classify(line: &str) -> Result<Line, &'static str> {
         }
         let normalized = action
             .replace("|nindent ", "| nindent ")
-            .replace("|indent ", "| indent ");
+            .replace("|indent ", "| indent ")
+            .replace(".| ", ". | ");
         let words = normalized.split_ascii_whitespace().collect::<Vec<_>>();
         if let [func @ ("indent" | "nindent"), width] = words
             .get(words.len().saturating_sub(2)..)
@@ -396,6 +492,13 @@ pub fn classify(line: &str) -> Result<Line, &'static str> {
                 [pipeline @ .., "|", _, _] => expression(&pipeline.join(" ")),
                 _ => false,
             };
+            if valid
+                && action.starts_with("printf \"%s: %s\" ")
+                && *func == "nindent"
+                && matches!(width.parse::<usize>(), Ok(1..=128))
+            {
+                return Ok(Line::PrintedEntry(width.parse().unwrap()));
+            }
             if valid
                 && *func == "indent"
                 && body.starts_with('-')
@@ -577,25 +680,57 @@ pub fn variants(src: &str, unchanged: bool) -> Result<Vec<String>, &'static str>
     // tpl may generate arbitrary YAML. Accept only a complete range of
     // opaque documents with a literal separator and no surrounding YAML.
     if lines.iter().any(|(k, _)| matches!(k, Line::TplDocument)) {
-        let shape = lines.as_slice();
-        if !matches!(
-            shape,
-            [
-                (Line::Range, _),
-                (Line::Yaml, "---"),
-                (Line::TplDocument, _),
-                (Line::End, _)
-            ] | [
-                (Line::Range, _),
-                (Line::Yaml, "---"),
-                (Line::If, _),
-                (Line::TplDocument, _),
-                (Line::Else, _),
-                (Line::TplDocument, _),
-                (Line::End, _),
-                (Line::End, _)
-            ]
-        ) || lines.iter().any(|(_, s)| s.trim_end().ends_with("-}}"))
+        let start = lines
+            .iter()
+            .position(|(k, _)| matches!(k, Line::Range))
+            .ok_or("tpl must occupy a complete document range")?;
+        let (prelude, range) = lines.split_at(start);
+        // Assignment-only setup may be conditional. It must end before
+        // the document loop, with no emitted content except whitespace.
+        let mut depth = 0usize;
+        for &(kind, s) in prelude {
+            match kind {
+                Line::Comment => {}
+                Line::If => depth += 1,
+                Line::Else if depth > 0 => {}
+                Line::End if depth > 0 => depth -= 1,
+                Line::Yaml if s.trim().is_empty() => {}
+                _ => return Err("unexpected content before tpl documents"),
+            }
+        }
+        let [
+            (Line::Range, _),
+            (Line::Yaml, "---"),
+            body @ ..,
+            (Line::End, _),
+        ] = range
+        else {
+            return Err("tpl must occupy a complete document range");
+        };
+        let mut arms = body;
+        let mut ends = 0;
+        while let [
+            (Line::If, _),
+            (Line::TplDocument, _),
+            (Line::Else, _),
+            rest @ ..,
+        ] = arms
+        {
+            ends += 1;
+            arms = rest;
+        }
+        if let [(Line::If, _), (Line::TplDocument, _), rest @ ..] = arms {
+            ends += 1;
+            arms = rest;
+        } else if let [(Line::TplDocument, _), rest @ ..] = arms {
+            arms = rest;
+        } else {
+            return Err("incomplete tpl document");
+        }
+        if depth != 0
+            || arms.len() != ends
+            || !arms.iter().all(|(k, _)| matches!(k, Line::End))
+            || range.iter().any(|(_, s)| s.trim_end().ends_with("-}}"))
         {
             return Err("tpl must occupy a complete document range");
         }
@@ -610,11 +745,22 @@ pub fn variants(src: &str, unchanged: bool) -> Result<Vec<String>, &'static str>
             && key
                 .bytes()
                 .all(|b| b.is_ascii_alphanumeric() || b"_-.".contains(&b))
-            && parent.starts_with(' ')
+            && (lines.get(i + 1).is_some_and(|(k, s)| {
+                matches!(k, Line::Yaml)
+                    && s.len() - s.trim_start().len() == n
+                    && crate::mapping(s.trim_start()).is_some()
+            }) || parent.starts_with(' ')
+                || lines
+                    .get(i + 1)
+                    .is_some_and(|(k, _)| matches!(k, Line::End)))
             && n > parent.len() - parent.trim_start().len()
             && n == action.len() - action.trim_start().len()
         {
-            lines[i].0 = Line::NestedIndent(n);
+            lines[i].0 = if !parent.starts_with(' ') && matches!(lines[i + 1].0, Line::Yaml) {
+                Line::MappingIndent(n)
+            } else {
+                Line::NestedIndent(n)
+            };
         }
     }
     fold_equivalent(&mut lines)?;
@@ -629,10 +775,14 @@ pub fn variants(src: &str, unchanged: bool) -> Result<Vec<String>, &'static str>
     // decisions, so a chain of n guards has n+1 paths instead of 2^n.
     let mut results = Vec::new();
     let mut choices = Vec::<bool>::new();
-    let mut budget = 8usize * 1024 * 1024;
+    let mut count = 0;
+    let mut budget = if unchanged { 64usize } else { 8usize } * 1024 * 1024;
     let has_range = lines.iter().any(|(k, _)| matches!(k, Line::Range));
     loop {
-        if results.len() >= 2048 {
+        if count >= 2048 {
+            if unchanged {
+                return states::check(&lines).map_err(|_| "too many reachable branches");
+            }
             return Err("too many reachable branches");
         }
 
@@ -704,6 +854,12 @@ pub fn variants(src: &str, unchanged: bool) -> Result<Vec<String>, &'static str>
                         }
                     }
                 }
+                Line::MappingIndent(n) if active => {
+                    if choose() {
+                        out.push_str(&" ".repeat(n));
+                        out.push_str("chartfmt_helper: value\n");
+                    }
+                }
                 Line::JoinedIndent(n) if active => {
                     // Model both empty and multiline helper output after a scalar.
                     let prev = out.trim_end().lines().next_back().unwrap_or("");
@@ -727,10 +883,17 @@ pub fn variants(src: &str, unchanged: bool) -> Result<Vec<String>, &'static str>
                     let (_, indicator) = s[key.column + key.text.len()..]
                         .split_once(": ")
                         .ok_or("invalid block key")?;
-                    out.push_str(&s[..key.column]);
+                    out.push_str(&s[..s.len() - s.trim_start().len()]);
                     out.push_str("chartfmt_dynamic_key: ");
                     out.push_str(indicator);
                     out.push('\n');
+                }
+                Line::PrintedEntry(n) if active => {
+                    if !stack.iter().any(|(_, _, start)| start.is_some()) {
+                        return Err("dynamic key outside range");
+                    }
+                    out.push_str(&" ".repeat(n));
+                    out.push_str("chartfmt_dynamic_key: \"value\"\n");
                 }
                 Line::MapEntry | Line::FieldEntry if active => {
                     if matches!(kind, Line::MapEntry)
@@ -758,7 +921,13 @@ pub fn variants(src: &str, unchanged: bool) -> Result<Vec<String>, &'static str>
         budget = budget
             .checked_sub(out.len().max(src.len() / 8))
             .ok_or("large template expansion")?;
-        results.push(resolve_helpers(out));
+        count += 1;
+        let doc = resolve_helpers(out);
+        if unchanged {
+            crate::validate(&doc)?
+        } else {
+            results.push(doc)
+        }
         let Some(i) = choices.iter().rposition(|&v| !v) else {
             break;
         };
@@ -789,13 +958,18 @@ fn inline(line: &str, mut mask: usize) -> Result<String, &'static str> {
         }
         let body = a.body();
         if body.strip_prefix("if ").is_some_and(expression) {
-            stack.push(active);
+            stack.push((active, active && mask & 1 != 0));
             active &= mask & 1 != 0;
             mask >>= 1;
-        } else if body == "else" {
-            active = *stack.last().ok_or("unmatched inline else")? && !active;
+        } else if body == "else" || body.strip_prefix("else if ").is_some_and(expression) {
+            let (parent, taken) = stack.last_mut().ok_or("unmatched inline else")?;
+            active = *parent && !*taken && (body == "else" || mask & 1 != 0);
+            *taken |= active;
+            if body != "else" {
+                mask >>= 1
+            }
         } else if body == "end" {
-            active = stack.pop().ok_or("unmatched inline end")?;
+            active = stack.pop().ok_or("unmatched inline end")?.0;
         } else if scalar_action(body) && !body.contains("indent") {
             if active {
                 out.push_str("chartfmt_value")
@@ -842,7 +1016,7 @@ fn preflight(lines: &[(Line, &str)]) -> Result<(), &'static str> {
             }
             Line::Inline(n) => paths = paths.saturating_mul(1 << n),
             Line::NestedIndent(_) => paths = paths.saturating_mul(3),
-            Line::JoinedIndent(_) => paths = paths.saturating_mul(2),
+            Line::MappingIndent(_) | Line::JoinedIndent(_) => paths = paths.saturating_mul(2),
             _ => {}
         }
         if paths > 2048 {

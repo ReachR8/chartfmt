@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.13.0 (unreleased)
+
+- Check 669 of 693 pinned files fully, with 9 partial and 15 skipped. Add Helm coverage for conditional keys, generated annotations and image pull secrets.
+- Handle additional helper pipelines, right trims, YAML anchors and wrapped single-quoted values. Stream validation for large unchanged templates.
+
+- Find the nearest .chartfmt.toml for each input. Explicit TOML and JSON settings take precedence.
+- Add check and write pre-commit hooks, a GitHub Action and a workflow for draft binary releases.
+- Run the pinned benchmark with Cargo on Windows, Linux and macOS.
+- Add package keywords, categories and a formatting example.
+
 ## 0.12.0
 
 - Track YAML collection states across branches in large unchanged templates. Keep the existing projection limits for edits.

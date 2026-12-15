@@ -1,4 +1,4 @@
-//! Run after bench/run.ps1 with the default cache.
+//! Run after cargo run --locked --release --example benchmark with the default cache.
 use serde_json::Value;
 use std::{fs, path::Path, process::Command};
 use yaml_rust2::{Yaml, YamlLoader};
@@ -87,6 +87,10 @@ fn actual_templates() {
             continue;
         }
         let (args, alt) = match chart {
+            "prometheus-node-exporter" => (
+                "serviceAccount.create=true,rbac.create=true",
+                "serviceAccount.imagePullSecrets[0].name=registry",
+            ),
             "external-secrets" => ("webhook.create=true", "webhook.annotations.owner=test"),
             "podinfo" => (
                 "faults.testFail=true,faults.testTimeout=true",

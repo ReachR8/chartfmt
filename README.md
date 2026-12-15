@@ -1,14 +1,34 @@
 # chartfmt
 
-A Rust CLI for formatting YAML in Helm charts. Preview is the default. Only `--write` changes files. Helm is optional for normal use.
+Format Helm charts while preserving Go template expressions and YAML values.
+
+**Before**
+
+```yaml
+apiVersion:    v1
+kind:   ConfigMap
+metadata:
+      name:    {{ .Values.app | quote }}
+```
+
+**After**
+
+```yaml
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ .Values.app | quote }}
+```
+
+```sh
+cargo install chartfmt --locked
+```
+
+Preview is the default. Only `--write` changes files. Helm is optional for normal use.
 
 ## Installation
 
-Install from crates.io with Cargo.
-
-```sh
-cargo install chartfmt
-```
+For a Rust-free install, choose the matching binary from [GitHub Releases](https://github.com/ReachR8/chartfmt/releases) when available. Compare its SHA-256 with the release’s `SHA256SUMS`. Rename it to `chartfmt` (Windows uses `chartfmt.exe`), run `chmod +x chartfmt` on Linux or macOS and put it on your PATH.
 
 To build from a checkout, run `cargo install --path . --locked` from the project root.
 
@@ -37,17 +57,46 @@ Preview accepts one file, chart root or stdin. Omit the path or use `-` for stdi
 
 ## Configuration
 
-Pass a JSON file explicitly with `chartfmt --config chartfmt.example.json --diff tests/chart`. The [example](chartfmt.example.json) disables partial writes. Without a config file or when a field is omitted, these defaults apply.
+Starting with v0.13.0, chartfmt searches from each file’s directory up through its parents and uses the nearest `.chartfmt.toml`. For stdin it starts in the working directory. Files in one invocation can use different settings. Config files do not merge.
 
-```json
-{
-  "indent_size": 2,
-  "helper_indent_size": 2,
-  "partial_writes": true
-}
+```toml
+indent_size = 2
+helper_indent_size = 2
+partial_writes = true
 ```
 
-Both widths accept integers from 1 through 8. The first sets YAML nesting depth in spaces. The second controls standalone left-trimmed actions in helper definitions. Neither changes explicit Helm indent or nindent arguments. With partial_writes set to false, a partial file stays untouched during --write, but previews still show possible edits and the command still reports incomplete work. Unknown keys and invalid settings stop processing before any file edits. No configuration is loaded automatically.
+These are the defaults for omitted fields. Both widths accept integers from 1 through 8. The helper width controls standalone left-trimmed actions in helper definitions. Neither setting changes Helm indent arguments. Set `partial_writes = false` to keep incomplete files untouched during writes. Previews still show verified edits.
+
+Use `--config path/to/settings.toml` or `--config chartfmt.example.json` to override discovery for every input. [The JSON example](chartfmt.example.json) disables partial writes. Invalid settings stop the batch before any writes.
+
+## CI and pre-commit
+
+The following examples use the v0.13.0 tag and require that release to be published. The Action checks a single chart or file. It downloads the matching binary and verifies its SHA-256 with the release manifest. Use a GitHub-hosted runner with Bash, gh and OpenSSL.
+
+```yaml
+name: Check charts
+on: [push, pull_request]
+permissions:
+  contents: read
+jobs:
+  format:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ReachR8/chartfmt@v0.13.0
+        with:
+          path: charts/my-app
+```
+
+For pre-commit, install chartfmt on PATH and add the following to `.pre-commit-config.yaml`. Run `pre-commit install`. The check hook reports problems with staged templates. Switch the ID to `chartfmt` to write changes instead.
+
+```yaml
+repos:
+  - repo: https://github.com/ReachR8/chartfmt
+    rev: v0.13.0
+    hooks:
+      - id: chartfmt-check
+```
 
 ## Reading the results
 
@@ -77,6 +126,8 @@ Use `--verbose` for per-file messages on stderr. With `--check --json`, stdout c
 | if, else if, else, with, comparisons and boolean expressions | Check bounded branch combinations |
 | Dynamic block keys | Preserve literal and folded scalar bodies under simple `.Values` keys and bound range keys, including .yaml, .yml and .json suffixes |
 | Standalone `tpl` | Recognize an entire range of documents separated by `---` with a single call or two conditional arms. Keep the source unchanged and use a placeholder for generated YAML. Runtime content still needs Helm verification. |
+| Simple anchors, aliases and merge keys | Preserve names and compare parsed YAML before and after edits |
+| Multiline single-quoted values | Keep indented continuation lines intact and reject ambiguous closing quotes |
 | Wrapped plain YAML values | Preserve indented alphanumeric continuation lines and verify the parsed scalar |
 | Leading right trim | Allow a leading guard before a column-one comment or document marker |
 | Function calls | Recognize scalar `b64enc`, `and`, `or` and pipelines using `split` or `fromYamlArray` |
@@ -92,34 +143,34 @@ Use `--verbose` for per-file messages on stderr. With `--check --json`, stdout c
 
 Simple YAML templates containing only supported whole-value quote pipelines can be reindented. Templates with generated structure and files with block scalars retain leading columns. In dedicated helper files only leading spaces before standalone `{{-` actions can change. Each edit must preserve the exact action sequence and every literal segment after accounting for left trim. This checks source preservation without evaluating every helper. The formatter does not rewrite YAML-like text inside helper definitions. Input must be UTF-8. The formatter preserves line endings and the presence or absence of a final newline.
 
-The scanner records original action text, byte columns, line numbers and trim markers. A block stack checks nesting. YAML parser events must agree before and after a full YAML edit. When both single-line arms of an if/else produce identical YAML for validation, the checker visits that projection once. For trimmed include actions under a simple nested key, the action column must match the indent width. The checker models empty, inline and nested mapping output. The model skips decisions under inactive guards and checks up to 2,048 reachable paths within an 8 MiB expansion budget. When a template exceeds that path limit, the checker looks for consecutive optional fields with distinct simple keys at the same nested indentation. It checks these groups with all fields present and all absent instead of enumerating every subset. This applies to scalar projections and keys with one helper child. Unknown continuations or a possible deeper successor prevent grouping. For large templates that need no edits, the checker can also validate individual projected lines and track open mappings, sequences and pending values through branches. It merges matching states and checks ranges with zero, one and two iterations. Edits still require complete before and after projections. Helpers next to list items can contribute sequence elements. A single inline value can contain up to ten conditional decisions. It samples range repetition and substitutes values for dynamic output. It cannot guarantee equivalence for arbitrary Go templates or runtime inputs. The formatter is not a Helm validator.
+The scanner records original action text, byte columns, line numbers and trim markers. A block stack checks nesting. YAML parser events must agree before and after a full YAML edit. When both single-line arms of an if/else produce identical YAML for validation, the checker visits that projection once. For trimmed include actions under a simple nested key, the action column must match the indent width. The checker models empty, inline and nested mapping output. The model skips decisions under inactive guards and checks up to 2,048 reachable paths within an 8 MiB expansion budget per side for edits. It checks unchanged inputs one projection at a time with a 64 MiB total work limit. When a template exceeds that path limit, the checker looks for consecutive optional fields with distinct simple keys at the same nested indentation. It checks these groups with all fields present and all absent instead of enumerating every subset. This applies to scalar projections and keys with one helper child. Unknown continuations or a possible deeper successor prevent grouping. For large templates that need no edits, the checker can also validate individual projected lines and track open mappings, sequences and pending values through branches. It merges matching states and checks ranges with zero, one and two iterations. Edits still require complete before and after projections. Helpers next to list items can contribute sequence elements. A single inline value can contain up to ten conditional decisions. It samples range repetition and substitutes values for dynamic output. It cannot guarantee equivalence for arbitrary Go templates or runtime inputs. The formatter is not a Helm validator.
 
 When full verification fails, partial mode can format a contiguous group of simple root-level scalar mappings before the first uncertain boundary, including after recognized leading guards or definitions. In templated streams, edits can resume in a new document after a standalone `---` outside actions, blocks and adjacent trim markers. Diagnostics identify the first incomplete document. Malformed block nesting, unfinished strings and unsafe boundary cases skip the file. The Rust library exposes `format` for full results only and `analyze` for CLI-style results with a diagnostic.
 
 ## Benchmark
 
-The original three-chart trial includes all 93 .yaml files. Full support grew from 23 to 87 files, and from 1 to 49 of the 54 templates. The original set includes Podinfo, Alertmanager and Prometheus Blackbox Exporter. The expanded set also includes Grafana, Argo CD, cert-manager, ingress-nginx and External Secrets. The twelve-chart run adds Prometheus Node Exporter, kube-state-metrics, Prometheus Adapter and Prometheus Pushgateway.
+The original three-chart trial includes all 93 .yaml files. Full support grew from 23 to 92 files, and from 1 to 53 of the 54 templates. The original set includes Podinfo, Alertmanager and Prometheus Blackbox Exporter. The expanded set also includes Grafana, Argo CD, cert-manager, ingress-nginx and External Secrets. The twelve-chart run adds Prometheus Node Exporter, kube-state-metrics, Prometheus Adapter and Prometheus Pushgateway.
 
 | Corpus | Full | Partial | Skipped | Total |
 |---|---:|---:|---:|---:|
-| Original templates | 49 | 3 | 2 | 54 |
-| Original other YAML | 38 | 0 | 1 | 39 |
-| **Original total** | **87** | **3** | **3** | **93** |
-| Eight charts | 503 | 26 | 26 | 555 |
-| Twelve charts, templates | 352 | 33 | 21 | 406 |
-| Twelve charts, other YAML | 262 | 0 | 4 | 266 |
+| Original templates | 53 | 1 | 0 | 54 |
+| Original other YAML | 39 | 0 | 0 | 39 |
+| **Original total** | **92** | **1** | **0** | **93** |
+| Eight charts | 535 | 7 | 13 | 555 |
+| Twelve charts, templates | 389 | 9 | 8 | 406 |
+| Twelve charts, other YAML | 264 | 0 | 2 | 266 |
 | Twelve charts, helpers | 16 | 0 | 5 | 21 |
-| **Twelve charts, total** | **630** | **33** | **30** | **693** |
+| **Twelve charts, total** | **669** | **9** | **15** | **693** |
 
-Full coverage rose from 586 to 630 files across twelve charts. Coverage on the original eight rose from 465 to 503 (90.6%). The five remaining helper skips are four Markdown .gotmpl files and one External Secrets .tpl containing a stray comment terminator outside a definition.
+Full coverage rose from 630 to 669 (96.5%) files across twelve charts. Coverage on the original eight rose from 503 to 535 (96.4%). The five remaining helper skips are four Markdown .gotmpl files and one External Secrets .tpl containing a stray comment terminator outside a definition.
 
 Full counts include files already clean. Partial results never count as full. The expanded corpus counts .tpl and .gotmpl as helpers and separates YAML by whether it lives under templates/. Other YAML includes values, metadata, CI examples and test cases. The expanded trial includes the original charts.
 
-In one local Windows release run, check batches took 931 ms for the eight charts and 1,089 ms for all twelve. Timings vary by machine and cache state. Leading reasons for incomplete results were unsupported actions or trims (13), branch limits (10) and unsafe right trims (9). All 693 outputs were stable on a second pass.
+In one local Windows release run, check batches took 1,360 ms for the eight charts and 1,529 ms for all twelve. Timings vary by machine and cache state. Leading reasons for incomplete results were unsupported actions or trims (6), unsafe right trims (4) and branch limits (3). All 693 outputs were stable on a second pass.
 
 ## Development and testing
 
-Run from the project root using Cargo, Git, PowerShell 7 and Helm. Set HELM to an executable path if needed.
+Run from the project root using Cargo, Git and Helm. Set HELM to an executable path if needed.
 
 ```sh
 cargo fmt --check
@@ -127,11 +178,14 @@ cargo clippy --locked --all-targets -- -D warnings
 cargo test --locked
 cargo test --locked --test helm -- --ignored
 cargo build --release --locked
-pwsh -File bench/run.ps1
+cargo run --locked --release --example benchmark
 cargo test --locked --test real -- --ignored
 ```
 
-The [benchmark runner](bench/run.ps1) downloads [pinned chart revisions](bench/charts.json) into target/bench and writes results.json there. Use `-Offline` to reuse them. Time includes CLI startup and JSON decoding. Run the benchmark again after changing the release build.
+The [benchmark runner](examples/benchmark.rs) downloads [pinned chart revisions](bench/charts.json) into target/bench and writes results.json there. Add `-- --offline` to reuse them or `-- --cache DIR` to change the cache. The corpus tests use the default cache. The runner uses explicit default settings so local config files cannot skew results. The PowerShell wrapper still accepts `-Offline` and `-Cache`. Time includes CLI startup and JSON decoding. Run the benchmark again after changing the release build.
 
-The corpus test requires at least 90% full support on the pinned 693 files. It compares the CLI and library classifications and checks changed values.yaml files by rendering a digest of the values loaded by Helm. The Helm tests compare parsed manifests across alternate values. The corpus test isolates all 13 changed YAML templates with their upstream helpers and values, synthetic chart metadata and two configurations per template. It normalizes Podinfo's random five-character test name suffix. This checks the affected templates independently of unrelated dependencies and hooks. A separate Helm test renders the first named definition in each of the 16 supported helper files with two value sets and compares base64-encoded output so whitespace differences remain visible. The GitHub Actions workflow includes these checks.
+The corpus test requires at least 90% full support on the pinned 693 files. It compares the CLI and library classifications and checks changed values.yaml files by rendering a digest of the values loaded by Helm. The Helm tests compare parsed manifests across alternate values. The corpus test isolates all 14 changed YAML templates with their upstream helpers and values, synthetic chart metadata and two configurations per template. It normalizes Podinfo's random five-character test name suffix. This checks the affected templates independently of unrelated dependencies and hooks. A separate Helm test renders the first named definition in each of the 16 supported helper files with two value sets and compares base64-encoded output so whitespace differences remain visible. The GitHub Actions workflow includes these checks.
 
+## Release builds
+
+The [release workflow](.github/workflows/release.yml) builds Linux x86-64, Windows x86-64 and macOS Intel and Apple Silicon binaries. A manual branch run uploads build artifacts for review. Pushing a version tag matching Cargo.toml creates a draft GitHub release with binaries and SHA-256 checksums. Review the draft before publishing. Publish the crate separately with `cargo publish --locked` after reviewing a dry run.

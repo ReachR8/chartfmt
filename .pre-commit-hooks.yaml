@@ -1,0 +1,12 @@
+- id: chartfmt
+  name: Format Helm templates
+  language: system
+  entry: chartfmt --write --
+  files: '(^|/)templates/.*\.(ya?ml|tpl|gotmpl)$'
+  types: [file]
+- id: chartfmt-check
+  name: Check Helm templates
+  language: system
+  entry: chartfmt --check --
+  files: '(^|/)templates/.*\.(ya?ml|tpl|gotmpl)$'
+  types: [file]

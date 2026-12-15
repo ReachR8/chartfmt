@@ -9,7 +9,7 @@ use tempfile::NamedTempFile;
 const HELP: &str =
     "Usage: chartfmt [--check | --write | --diff] [--config PATH] [--verbose] [--json] [FILE_OR_CHART ...]
 Preview one chart, file or stdin (default or -). Skip unsupported input unchanged.
---config PATH  Read explicit JSON formatting options\n--diff     Show unified changes without writing
+--config PATH  Override .chartfmt.toml discovery with a TOML or JSON file\n--diff     Show unified changes without writing
 --json     Machine-readable report with --check
 --verbose  Explain file decisions on stderr
 --version  Show version
@@ -130,6 +130,34 @@ fn process(
 fn failure(file: &str, err: io::Error) -> Value {
     json!({"path":file,"status":"failed","changed":false,"line":null,"reason":err.to_string(),"hint":null})
 }
+fn load_config(path: &Path) -> Result<chartfmt::Config, String> {
+    let src = fs::read_to_string(path).map_err(|e| e.to_string())?;
+    if path.extension().is_some_and(|e| e == "toml") {
+        let value: serde_json::Value = toml::from_str(&src).map_err(|e| e.to_string())?;
+        chartfmt::Config::parse(&value.to_string())
+    } else {
+        chartfmt::Config::parse(&src)
+    }
+}
+
+fn discover_config(file: &str) -> Result<chartfmt::Config, String> {
+    let cwd = env::current_dir().map_err(|e| e.to_string())?;
+    let input = cwd.join(file);
+    let start = if file == "-" {
+        cwd.as_path()
+    } else {
+        input.parent().unwrap_or(&cwd)
+    };
+    for dir in start.ancestors() {
+        let path = dir.join(".chartfmt.toml");
+        match fs::symlink_metadata(&path) {
+            Ok(_) => return load_config(&path).map_err(|e| format!("{}: {e}", path.display())),
+            Err(e) if e.kind() == io::ErrorKind::NotFound => {}
+            Err(e) => return Err(format!("{}: {e}", path.display())),
+        }
+    }
+    Ok(chartfmt::Config::default())
+}
 fn main() -> ExitCode {
     let mut verbose = false;
     let mut json_output = false;
@@ -152,10 +180,7 @@ fn main() -> ExitCode {
                     eprintln!("--config needs a path");
                     return 2.into();
                 };
-                match fs::read_to_string(&path)
-                    .map_err(|e| e.to_string())
-                    .and_then(|s| chartfmt::Config::parse(&s))
-                {
+                match load_config(Path::new(&path)) {
                     Ok(c) => config = Some(c),
                     Err(e) => {
                         eprintln!("{path}: {e}");
@@ -196,7 +221,7 @@ fn main() -> ExitCode {
         eprintln!("--json requires --check");
         return 2.into();
     }
-    let config = config.unwrap_or_default();
+    let mut jobs = Vec::new();
     let mut rows = vec![];
     let mut summary = false;
     for input in files {
@@ -214,8 +239,21 @@ fn main() -> ExitCode {
             paths.push(input)
         }
         for file in paths {
-            rows.push(process(&file, mode, dir, &config).unwrap_or_else(|e| failure(&file, e)));
+            let settings = match config {
+                Some(c) => c,
+                None => match discover_config(&file) {
+                    Ok(c) => c,
+                    Err(e) => {
+                        eprintln!("{e}");
+                        return 2.into();
+                    }
+                },
+            };
+            jobs.push((file, dir, settings));
         }
+    }
+    for (file, dir, settings) in jobs {
+        rows.push(process(&file, mode, dir, &settings).unwrap_or_else(|e| failure(&file, e)));
     }
     let mut totals = json!({"clean":0,"changed":0,"partial":0,"skipped":0,"failed":0});
     let mut code = 0;

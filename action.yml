@@ -1,0 +1,18 @@
+name: Check Helm formatting
+description: Check a chart or file with a verified chartfmt release binary
+inputs:
+  path:
+    description: Chart directory or file to check
+    default: '.'
+  version:
+    description: Release tag of the chartfmt binary
+    default: v0.13.0
+runs:
+  using: composite
+  steps:
+    - shell: bash
+      env:
+        CHARTFMT_VERSION: ${{ inputs.version }}
+        CHARTFMT_PATH: ${{ inputs.path }}
+        GH_TOKEN: ${{ github.token }}
+      run: bash "$GITHUB_ACTION_PATH/.github/scripts/check-release.sh"

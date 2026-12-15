@@ -188,3 +188,66 @@ fn preserve_commented_examples() {
     assert_eq!(out, "# example {{ .Values.x }}\r\nitems:\r\n  - one\r\n");
     assert_eq!(chartfmt::format(&out).unwrap(), out);
 }
+
+#[test]
+fn nearest_config_and_preflight() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let child = root.join("chart/templates");
+    fs::create_dir_all(&child).unwrap();
+    let parent = root.join("values.yaml");
+    let template = child.join("example.yaml");
+    let input = "metadata:\n       name:   demo\n";
+    for file in [&parent, &template] {
+        fs::write(file, input).unwrap();
+    }
+    fs::write(root.join(".chartfmt.toml"), "indent_size = 3\n").unwrap();
+    let nested = root.join("chart/.chartfmt.toml");
+    fs::write(&nested, "unknown = true").unwrap();
+    let run = |args: &[&str]| {
+        Command::new(env!("CARGO_BIN_EXE_chartfmt"))
+            .current_dir(root)
+            .args(args)
+            .output()
+            .unwrap()
+    };
+    let failed = run(&["--write", "values.yaml", "chart"]);
+    assert_eq!(failed.status.code(), Some(2));
+    assert!(String::from_utf8_lossy(&failed.stderr).contains(".chartfmt.toml"));
+    assert_eq!(fs::read_to_string(&parent).unwrap(), input);
+    fs::write(root.join("override.json"), r#"{"indent_size":1}"#).unwrap();
+    let overridden = run(&["--config", "override.json", "chart/templates/example.yaml"]);
+    assert_eq!(overridden.stdout, b"metadata:\n name: demo\n");
+    fs::write(
+        &nested,
+        "# nested settings\nindent_size = 4\npartial_writes = false\n",
+    )
+    .unwrap();
+    assert!(run(&["--write", "values.yaml", "chart"]).status.success());
+    assert_eq!(
+        fs::read_to_string(parent).unwrap(),
+        "metadata:\n   name: demo\n"
+    );
+    assert_eq!(
+        fs::read_to_string(template).unwrap(),
+        "metadata:\n    name: demo\n"
+    );
+}
+#[test]
+fn preserved_yaml_and_invalid_boundaries() {
+    let src = "defaults:   &settings\n  retry:   2\napp:\n  <<: *settings\n  description:   'wrap\n    words:    here'\n";
+    let out = chartfmt::format(src).unwrap();
+    assert_eq!(
+        out,
+        "defaults: &settings\n  retry: 2\napp:\n  <<: *settings\n  description: 'wrap\n    words:    here'\n"
+    );
+    assert_eq!(chartfmt::format(&out).unwrap(), out);
+    for bad in [
+        "title: 'broken\n  still open\n",
+        "a: *missing\n",
+        "first: ok\n{{- if .Values.test -}}\nnext: bad\n{{ end }}\n",
+        "name: \"bad\\d\"\n",
+    ] {
+        assert!(chartfmt::format(bad).is_err(), "{bad}");
+    }
+}

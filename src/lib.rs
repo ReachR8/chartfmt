@@ -66,6 +66,9 @@ fn mapping(s: &str) -> Option<(&str, &str)> {
         return None;
     }
     let key = key.trim_end_matches(' ');
+    if key == "<<" && value.trim_start().starts_with('*') {
+        return Some((key, value.trim_start()));
+    }
     if key.is_empty()
         || !key
             .bytes()
@@ -81,6 +84,14 @@ fn scalar(s: &str) -> Result<()> {
         return Ok(());
     }
     if s.starts_with(['|', '>']) {
+        return Ok(());
+    }
+    if s.strip_prefix(['&', '*']).is_some_and(|name| {
+        !name.is_empty()
+            && name
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b"_-".contains(&b))
+    }) {
         return Ok(());
     }
     if s.starts_with(['!', '&', '*', '[', '{', '%', '?']) {
@@ -182,10 +193,14 @@ pub fn format_with(src: &str, config: &Config) -> Result<String> {
     if actions.iter().any(|a| a.right) {
         let mut trailing = true;
         let mut next_nindent = false;
+        let mut next_control = false;
         let mut next_left = false;
+        let mut next_content_col = None;
         let leading = src
             .lines()
-            .take_while(|s| matches!(template::classify(s), Ok(Line::If | Line::Comment)))
+            .take_while(|s| {
+                s.trim().is_empty() || matches!(template::classify(s), Ok(Line::If | Line::Comment))
+            })
             .count();
         let root = src.lines().nth(leading).is_some_and(|s| {
             s == "---" || s.starts_with('#') || s.starts_with(|c: char| c.is_ascii_alphanumeric())
@@ -204,18 +219,33 @@ pub fn format_with(src: &str, config: &Config) -> Result<String> {
                     || next_left
                         && matches!(
                             kind,
-                            Line::If | Line::Comment | Line::Helper(_) | Line::End | Line::Else
+                            Line::If
+                                | Line::Range
+                                | Line::Comment
+                                | Line::Helper(_)
+                                | Line::End
+                                | Line::Else
                         )
+                    || matches!(kind, Line::If | Line::Else | Line::End | Line::Comment)
+                        && !line.trim_start().starts_with("{{-")
+                        && next_content_col == Some(line.len() - line.trim_start().len())
                     || trailing
                     || i < leading && root
-                    || next_nindent && matches!(kind, Line::Comment))
+                    || next_control
+                        && matches!(kind, Line::End | Line::If)
+                        && !line.trim_start().starts_with("{{-")
+                    || next_nindent && matches!(kind, Line::Comment | Line::If))
             {
                 return Err("right trim can join YAML lines");
             }
-            next_left = line.trim_start().starts_with("{{- ");
-            next_nindent = matches!(kind, Line::Helper(_))
-                && line.trim_start().starts_with("{{- ")
-                && line.contains("| nindent ");
+            next_content_col = (!line.trim().is_empty() && !line.trim_start().starts_with("{{"))
+                .then_some(line.len() - line.trim_start().len());
+            if !line.trim().is_empty() {
+                next_left = line.trim_start().starts_with("{{- ");
+            }
+            next_control = matches!(kind, Line::If | Line::Range | Line::End | Line::Helper(_))
+                && line.starts_with("{{ ");
+            next_nindent = matches!(kind, Line::Helper(_)) && line.contains("| nindent ");
         }
     }
     let templated = !actions.is_empty();
@@ -233,6 +263,7 @@ pub fn format_with(src: &str, config: &Config) -> Result<String> {
                 .map_or(body, |(_, v)| v)
                 .starts_with(['|', '>'])
         });
+    let mut quoted = None;
     let mut plain = None;
     let mut block = None;
     let mut out = String::with_capacity(src.len());
@@ -242,6 +273,19 @@ pub fn format_with(src: &str, config: &Config) -> Result<String> {
         let ending = &raw[line.len()..];
         let content = line.trim_start_matches(' ');
         let col = line.len() - content.len();
+        if let Some(base) = quoted {
+            if line.contains("{{") || (!content.is_empty() && col <= base) {
+                return Err("multiline quoted value");
+            }
+            if content.contains('\'') {
+                if !content.ends_with('\'') || content.matches('\'').count() != 1 {
+                    return Err("multiline quoted value");
+                }
+                quoted = None;
+            }
+            out.push_str(raw);
+            continue;
+        }
         // Preserve wrapped plain text verbatim. The parser still checks
         // folding and the complete scalar on both sides of an edit.
         if plain.is_some_and(|base| col > base)
@@ -257,7 +301,12 @@ pub fn format_with(src: &str, config: &Config) -> Result<String> {
             if line.contains("{{")
                 && !matches!(
                     template::classify(line),
-                    Ok(Line::Dynamic | Line::If | Line::Else | Line::End | Line::Helper(_))
+                    Ok(Line::Dynamic
+                        | Line::If
+                        | Line::Else
+                        | Line::End
+                        | Line::Helper(_)
+                        | Line::Comment)
                 )
             {
                 return Err("action in block scalar");
@@ -332,7 +381,11 @@ pub fn format_with(src: &str, config: &Config) -> Result<String> {
                 if value.starts_with(|c: char| c.is_alphanumeric()) && !value.contains(" #") {
                     plain = Some(line.len() - body.len());
                 }
-                scalar(value)?
+                if value.starts_with('\'') && value.matches('\'').count() == 1 {
+                    quoted = Some(col)
+                } else {
+                    scalar(value)?
+                }
             }
             out.push_str(key);
             out.push(':');
@@ -351,11 +404,12 @@ pub fn format_with(src: &str, config: &Config) -> Result<String> {
         }
         out.push_str(ending);
     }
+    if quoted.is_some() {
+        return Err("multiline quoted value");
+    }
     if out == src {
         if templated {
-            for branch in template::variants(src, true)? {
-                validate(&branch)?
-            }
+            template::variants(src, true)?;
         } else {
             validate(src)?
         }
