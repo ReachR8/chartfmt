@@ -2,8 +2,6 @@
 
 Format Helm charts while preserving Go template expressions and YAML values.
 
-> **Release status** — This checkout targets v0.16.0. Until v0.16.0 appears on [crates.io](https://crates.io/crates/chartfmt), the install command below gets v0.15.0. Earlier development builds also printed 0.15.0. Use the explicit paths in the [Windows walkthrough](#windows-quick-start) to distinguish them.
-
 **Before**
 
 ```yaml
@@ -71,7 +69,7 @@ Get-Command chartfmt -All
 chartfmt --version
 ```
 
-For a reproducible comparison with the old release, install it separately. This leaves your PATH unchanged.
+Earlier development builds also reported 0.15.0. For a reproducible comparison with the old release, install it separately. This leaves your PATH unchanged.
 
 ```powershell
 $old = Join-Path $env:TEMP ("chartfmt-old-" + [guid]::NewGuid())
@@ -202,7 +200,7 @@ Use `--config path/to/settings.toml` or `--config chartfmt.example.json` to over
 
 ## CI and pre-commit
 
-The following examples use the v0.15.0 tag and require that release to be published. The Action checks a single chart or file. It downloads the matching binary and verifies its SHA-256 with the release manifest. Use a GitHub-hosted runner with Bash, gh and OpenSSL.
+The following examples use the v0.16.0 release. The Action checks a single chart or file. It downloads the matching binary and verifies its SHA-256 with the release manifest. Use a GitHub-hosted runner with Bash, gh and OpenSSL.
 
 ```yaml
 name: Check charts
@@ -214,7 +212,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - uses: ReachR8/chartfmt@v0.15.0
+      - uses: ReachR8/chartfmt@v0.16.0
         with:
           path: charts/my-app
 ```
@@ -224,7 +222,7 @@ For pre-commit, install chartfmt on PATH and add the following to `.pre-commit-c
 ```yaml
 repos:
   - repo: https://github.com/ReachR8/chartfmt
-    rev: v0.15.0
+    rev: v0.16.0
     hooks:
       - id: chartfmt-check
 ```
