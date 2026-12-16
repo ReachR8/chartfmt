@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.16.4
+
+- Add cargo-binstall metadata for the four release binaries and document installation with mise.
+- Add a terminal demo and a direct link to editor setup.
+
 ## 0.16.3
 
 - Check the release tag and Action default against Cargo metadata before building binaries.

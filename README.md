@@ -20,9 +20,17 @@ metadata:
   name: {{ .Values.app | quote }}
 ```
 
+![chartfmt preview normalizes YAML spacing while preserving Helm actions](docs/demo.gif)
+
+## Install
+
 ```sh
 cargo install chartfmt --locked
 ```
+
+With mise, run `mise use -g github:ReachR8/chartfmt`.
+
+With cargo-binstall, run `cargo binstall chartfmt`.
 
 ## Try it
 
@@ -39,6 +47,6 @@ Apply reviewed changes with `chartfmt ./my-chart --write`. If chartfmt can verif
 
 - [Prebuilt binaries](https://github.com/ReachR8/chartfmt/releases) and [Windows setup](docs/windows.md)
 - [CLI usage](docs/usage.md), [configuration](docs/usage.md#configuration) and [CI](docs/usage.md#ci-and-pre-commit)
-- [Prettier 3 and editor setup](prettier-plugin/README.md)
+- [Editors](prettier-plugin/README.md)
 - [Why chartfmt skips Redis PodMonitor and partially formats MySQL Exporter](docs/safety.md)
 - [Development, tests and benchmarks](docs/development.md)

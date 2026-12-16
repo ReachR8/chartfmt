@@ -1,6 +1,6 @@
 [package]
 name = "chartfmt"
-version = "0.16.3"
+version = "0.16.4"
 edition = "2024"
 license = "Apache-2.0"
 description = "Format Helm charts while preserving Go template expressions and YAML values."
@@ -14,3 +14,10 @@ similar = "2"
 tempfile = "3.27.0"
 toml = "0.9"
 yaml-rust2 = { version = "0.13.2", default-features = false }
+
+[package.metadata.binstall]
+pkg-url = "{ repo }/releases/download/v{ version }/{ name }-{ os-name }-{ target-arch }{ binary-ext }"
+pkg-fmt = "bin"
+
+[package.metadata.binstall.overrides.aarch64-apple-darwin]
+pkg-url = "{ repo }/releases/download/v{ version }/{ name }-macos-arm64"
