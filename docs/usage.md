@@ -2,13 +2,13 @@
 
 ## Installation
 
-For a Rust-free install, choose the matching binary from [GitHub Releases](https://github.com/ReachR8/chartfmt/releases) when available. Compare its SHA-256 with the release’s `SHA256SUMS`. Rename it to `chartfmt` (Windows uses `chartfmt.exe`), run `chmod +x chartfmt` on Linux or macOS and put it on your PATH.
+For a Rust-free install, choose the matching binary from [GitHub Releases](https://github.com/ReachR8/chartfmt/releases/tag/v1.0.0). Compare its SHA-256 with the release’s `SHA256SUMS`. Rename it to `chartfmt` (Windows uses `chartfmt.exe`), run `chmod +x chartfmt` on Linux or macOS and put it on your PATH.
 
 To build from a checkout, run `cargo install --path . --locked` from the project root.
 
 ## Usage
 
-Try the included chart from a checkout.
+From the v1.0.0 checkout, try the included chart. The demo needs formatting, so the diff shows edits and exits 0. Both checks exit 1.
 
 ```sh
 chartfmt --version
@@ -18,13 +18,13 @@ chartfmt tests/chart --check --verbose
 chartfmt tests/chart --check --json
 ```
 
-Preview accepts one file, chart root or stdin. Omit the path or use `-` for stdin alone. Check, diff and write accept multiple paths. Use `--` before paths beginning with a dash. Chart roots select .yaml, .yml, .tpl and .gotmpl files recursively under templates/ in sorted order. Pass Chart.yaml and values.yaml separately. Directory preview includes filename headers. Discovery errors and symlinks under templates stop discovery for that chart.
+Preview accepts one file, chart root or stdin. Omit the path or use `-` for stdin alone. Check, diff and write accept multiple paths. `--json` implies `--check`. Use `--` before paths beginning with a dash. Chart roots select .yaml, .yml, .tpl and .gotmpl files recursively under templates/ in sorted order. Pass Chart.yaml and values.yaml separately. Directory preview includes filename headers. Discovery errors and symlinks under templates stop discovery for that chart.
 
 Use `--yaml-only`, `--changed` or `--changed-since REF` to narrow the input. See [incremental adoption](adoption.md) for Git behavior, CI inputs and examples.
 
 ## Configuration
 
-Starting with v0.13.0, chartfmt searches from each file’s directory up through its parents and uses the nearest `.chartfmt.toml`. For stdin it starts in the working directory. Files in one invocation can use different settings. Config files do not merge.
+chartfmt searches from each file’s directory up through its parents and uses the nearest `.chartfmt.toml`. For stdin it starts in the working directory. Files in one invocation can use different settings. Config files do not merge.
 
 ```toml
 indent_size = 2
@@ -71,20 +71,20 @@ A default preview (no flags) **exits 0 even when files are skipped or partial**.
 
 `--check` and `--diff` leave files untouched. Check exits 0 for clean files, 1 for pending edits and **2 for incomplete work or errors**. Look at each file's status and reason before running `chartfmt ./my-chart --write`. **A write can change files even when it exits 2.** For example, a chart with one fixable helper and one skipped template can have its helper rewritten. Review the result with `git diff`. Setting `partial_writes = false` protects partial files individually, while other files can still change.
 
-The summary counts files discovered during successful input traversal. Fully processed files are clean or changed. Partial and skipped files appear separately. Failures can also refer to input paths that could not be discovered. JSON uses `processed` for the fully processed count. The per-file `changed` flag includes proposed partial edits.
+The summary counts files after Git and YAML selection, including files excluded by configuration. Fully processed files are clean or changed. Partial and skipped files appear separately. Failures can also refer to input paths that could not be discovered. JSON uses `processed` for the fully processed count. The per-file `changed` flag includes proposed partial edits.
 
 | Status | What happens with --write |
 |---|---|
 | clean | The file already meets the supported rules |
 | changed | The formatter replaces the file with its checked output |
-| partial | Only verified documents or prefixes may change |
+| partial | Verified regions such as documents, prefixes or helper definitions may change unless partial writes are disabled |
 | skipped | No edits because the formatter could not establish safe boundaries |
 | excluded | A configured pattern matched the file. No edits or failure. |
 | failed | A read, discovery or write operation failed |
 
-**Partial writes can change a file and return 2.** Preview a diff before writing. Use a clean working tree to review changes. Each changed file is replaced through a temporary file in the same directory. There is no batch rollback.
+Each changed file is replaced through a temporary file in the same directory. There is no batch rollback.
 
-Check returns 1 for pending changes. Check, write and diff return 2 for incomplete work, taking priority over 1. Preview returns the original content for skips with a warning. Usage and I/O errors return 2. All other successful calls return 0.
+Diff and write exit 0 on success, even when they find changes. Incomplete checks, diffs and writes exit 2, which takes priority over pending edits.
 
 Use `--verbose` for per-file messages on stderr. With `--check --json` (or `--json` alone), stdout contains one object with `files`, `summary` and `exit_code`. Each file has a path, status, changed flag and nullable `line`, `action`, `reason` and `hint` fields. The action field shows up to three nearby actions, shortening long text and replacing quoted arguments with `…`. Line numbers are one-based and can point to the start of a construct when the failing branch cannot be isolated. For a possible joined line, inspect the indicated trim and the neighboring YAML. For example, a control line like `{{- with .Values.limit -}}` can remove both surrounding newlines and join the next key to the previous value. Render with the optional value populated to check that branch. The status counts are mutually exclusive. The optional `summary.excluded` count appears when a pattern matches. Excluded files count toward `discovered` and do not count toward `processed`. Files outside a Git or YAML selection do not appear in the report. Partial changes are included under partial.
 

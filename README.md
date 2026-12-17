@@ -2,25 +2,74 @@
 
 Format Helm charts while preserving Go template expressions and YAML values.
 
+## See it in action
+
+chartfmt formats YAML around Helm actions while keeping the actions intact. This
+example uses conditionals and a loop from the [loop test fixture](tests/fixtures/format/loops.in.yaml).
+
 **Before**
 
 ```yaml
-apiVersion:    v1
-kind:   ConfigMap
+apiVersion:   v1
+kind:   Pod
 metadata:
-      name:    {{ .Values.app | quote }}
+  name:   example
+  {{- with .Values.labels }}
+  labels:
+    {{- toYaml . | nindent 4 }}
+  {{- end }}
+spec:
+  containers:
+    - name:   default
+      image:   busybox
+    {{- range .Values.apps }}
+    - name:    {{ .name | quote }}
+      image:   busybox
+    {{- end }}
 ```
 
 **After**
 
 ```yaml
 apiVersion: v1
-kind: ConfigMap
+kind: Pod
 metadata:
-  name: {{ .Values.app | quote }}
+  name: example
+  {{- with .Values.labels }}
+  labels:
+    {{- toYaml . | nindent 4 }}
+  {{- end }}
+spec:
+  containers:
+    - name: default
+      image: busybox
+    {{- range .Values.apps }}
+    - name: {{ .name | quote }}
+      image: busybox
+    {{- end }}
 ```
 
-![chartfmt preview normalizes YAML spacing while preserving Helm actions](docs/demo.gif)
+### Prometheus Node Exporter
+
+**Before**
+
+```yaml
+                mountPath: /host/proc
+                {{- with .Values.hostProcFsMount.mountPropagation }}
+                mountPropagation: {{ . }}
+                {{- end }}
+                readOnly:  true
+```
+
+**After**
+
+```yaml
+                mountPath: /host/proc
+                {{- with .Values.hostProcFsMount.mountPropagation }}
+                mountPropagation: {{ . }}
+                {{- end }}
+                readOnly: true
+```
 
 ## Install
 

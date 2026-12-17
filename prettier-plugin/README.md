@@ -1,10 +1,14 @@
 # Editor integrations and Prettier 3
 
-Install `cargo install chartfmt --locked` and make sure the editor can find
+Run `cargo install chartfmt --locked --version 1.0.0` and make sure the editor can find
 `chartfmt` on PATH. These integrations format the current buffer through stdin.
 Try manual formatting first. Saving the result can apply partial previews even
 with `partial_writes = false`. Use `chartfmt --check ./my-chart` in CI to catch
 skips and partial results that Prettier can consider clean.
+
+Stdin has no chart context. To check YAML templates with local helper definitions
+available for analysis, run `chartfmt --yaml-only --check ./my-chart` with
+chartfmt 1.0.0. This leaves helper files untouched.
 
 ## Prettier
 

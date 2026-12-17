@@ -26,7 +26,14 @@ chartfmt --version
 
 ## Try the demo chart
 
-To test this checkout, run the following from the repository root. The explicit path selects the local build even when another chartfmt is installed.
+For the examples below, use the v1.0.0 source tree. If you already have that checkout, skip these two commands.
+
+```powershell
+git clone --depth 1 --branch v1.0.0 https://github.com/ReachR8/chartfmt.git chartfmt-demo
+Set-Location chartfmt-demo
+```
+
+Run the following from the repository root. Expect `chartfmt 1.0.0` from the version check. The explicit path selects the local build even when another chartfmt is installed.
 
 ```powershell
 cargo build --locked
@@ -96,8 +103,9 @@ The demo produces spacing differences. `<=` marks lines from the original render
 The demo deliberately includes a helper definition and unformatted YAML. To try writing a disposable copy in PowerShell, run
 
 ```powershell
-Copy-Item tests/chart/templates/demo.yaml demo-copy.yaml
-chartfmt --write demo-copy.yaml
-chartfmt --check demo-copy.yaml
-'key:    value' | chartfmt
+$copy = Join-Path $lab "demo-copy.yaml"
+Copy-Item tests/chart/templates/demo.yaml $copy
+& $fmt --write $copy
+& $fmt --check $copy
+'key:    value' | & $fmt
 ```
