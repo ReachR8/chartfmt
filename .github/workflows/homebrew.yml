@@ -8,7 +8,7 @@ permissions:
   contents: read
 jobs:
   install:
-    runs-on: macos-latest
+    runs-on: macos-15
     steps:
       - uses: actions/checkout@v4
         with:

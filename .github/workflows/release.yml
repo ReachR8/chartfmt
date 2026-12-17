@@ -18,10 +18,10 @@ jobs:
             target: x86_64-pc-windows-msvc
             asset: chartfmt-windows-x86_64.exe
             suffix: .exe
-          - os: macos-latest
+          - os: macos-15
             target: aarch64-apple-darwin
             asset: chartfmt-macos-arm64
-          - os: macos-latest
+          - os: macos-15-intel
             target: x86_64-apple-darwin
             asset: chartfmt-macos-x86_64
     runs-on: ${{ matrix.os }}
@@ -32,10 +32,10 @@ jobs:
           bash .github/scripts/check-version.sh
           rustup target add "${{ matrix.target }}"
           cargo build --locked --release --bin chartfmt --target "${{ matrix.target }}"
-          if [[ "$GITHUB_REF_TYPE" == tag && "${{ matrix.target }}" == "$(rustc -Vv | awk '/^host:/ {print $2}')" ]]; then
-            actual=$("target/${{ matrix.target }}/release/chartfmt${{ matrix.suffix }}" --version | tr -d '\r')
-            [[ "$actual" == "chartfmt ${GITHUB_REF_NAME#v}" ]]
-          fi
+          actual=$("target/${{ matrix.target }}/release/chartfmt${{ matrix.suffix }}" --version | tr -d '\r')
+          expected=$(node -p 'require("./vscode/package.json").version')
+          [[ "$actual" == "chartfmt $expected" ]]
+          "target/${{ matrix.target }}/release/chartfmt${{ matrix.suffix }}" --check tests/fixtures/format/loops.out.yaml
           mkdir dist
           cp "target/${{ matrix.target }}/release/chartfmt${{ matrix.suffix }}" "dist/${{ matrix.asset }}"
       - uses: actions/upload-artifact@v4
