@@ -659,7 +659,15 @@ fn simple_spacing_only(src: &str, out: &str) -> Result<bool> {
     }
     // Identical indentation, key and single-token value imply the same
     // transition for every incoming YAML stack. Check both streams in full.
-    let mut lines = src.lines();
+    let start = src
+        .lines()
+        .take_while(|line| {
+            line.trim().is_empty()
+                || line.starts_with('#')
+                || matches!(template::classify(line), Ok(Line::If | Line::Comment))
+        })
+        .count();
+    let mut lines = src.lines().skip(start);
     let header = matches!((lines.next().and_then(mapping), lines.next().and_then(mapping)),
         (Some(("apiVersion",v)), Some(("kind",k))) if [v,k].iter().all(|s|!s.is_empty() && s.bytes().all(|c|c.is_ascii_alphanumeric() || b"._/-".contains(&c))));
     for (index, (before, after)) in src.lines().zip(out.lines()).enumerate() {
@@ -673,7 +681,7 @@ fn simple_spacing_only(src: &str, out: &str) -> Result<bool> {
         };
         if (content == before
             && content == entry
-            && !(header && index < 2)
+            && !(header && (start..start + 2).contains(&index))
             && !matches!(value, "true" | "false"))
             || value.is_empty()
             || !value

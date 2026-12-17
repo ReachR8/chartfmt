@@ -166,7 +166,7 @@ fn actual_templates() {
             .iter()
             .all(|r| matches!(r["status"].as_str(), Some("clean" | "changed")))
     );
-    assert!(full >= 675, "only {full} fully checked");
+    assert!(full >= 681, "only {full} fully checked");
     assert!(
         count >= 13,
         "expected at least thirteen changed templates, got {count}"
@@ -284,5 +284,147 @@ fn alertmanager_conditional_affinity() {
         );
         fs::write(&file, &original).unwrap();
         assert_eq!(before, manifests(root, values));
+    }
+}
+
+fn local_helpers(base: &Path, root: &Path, helpers: &mut chartfmt::ChartHelpers) {
+    fs::create_dir_all(root).unwrap();
+    for entry in fs::read_dir(base).unwrap() {
+        let path = entry.unwrap().path();
+        let dst = root.join(path.file_name().unwrap());
+        if path.is_dir() {
+            local_helpers(&path, &dst, helpers);
+        } else if path.extension().is_some_and(|e| e == "tpl") {
+            let src = fs::read_to_string(&path).unwrap();
+            helpers.add(&src);
+            fs::write(dst, src).unwrap();
+        }
+    }
+}
+
+#[test]
+#[ignore = "requires pinned bench cache and Helm"]
+fn guarded_chart_context() {
+    for (sub, file, values) in [
+        (
+            "charts/charts/kube-state-metrics",
+            "servicemonitor.yaml",
+            [
+                "prometheus.monitor.enabled=true",
+                "prometheus.monitor.enabled=true,prometheus.monitor.additionalLabels.team=ops,prometheus.monitor.sampleLimit=50,prometheus.monitor.targetLabels[0]=job",
+            ],
+        ),
+        (
+            "charts/charts/kube-state-metrics",
+            "scrapeconfig.yaml",
+            [
+                "prometheus.scrapeconfig.enabled=true",
+                "prometheus.scrapeconfig.enabled=true,prometheus.scrapeconfig.additionalLabels.team=ops,prometheus.scrapeconfig.targetLimit=10",
+            ],
+        ),
+        (
+            "extra2/deploy/charts/cert-manager",
+            "deployment.yaml",
+            ["replicaCount=1", "replicaCount=2,extraArgs[0]=--v=3"],
+        ),
+        (
+            "extra4/deploy/charts/external-secrets",
+            "deployment.yaml",
+            ["createOperator=true", "createOperator=true,replicaCount=2"],
+        ),
+        (
+            "grafana/charts/grafana",
+            "dashboards-json-configmap.yaml",
+            [
+                "dashboards.default.first.json=example",
+                "dashboards.default.first.file=dashboard.json",
+            ],
+        ),
+    ] {
+        let base = Path::new("target/bench").join(sub);
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        let name = base.file_name().unwrap().to_str().unwrap();
+        fs::write(
+            root.join("Chart.yaml"),
+            format!("apiVersion: v2\nname: {name}\nversion: 1.0.0\nappVersion: 1.0.0\n"),
+        )
+        .unwrap();
+        fs::copy(base.join("values.yaml"), root.join("values.yaml")).unwrap();
+        fs::write(root.join("dashboard.json"), "{\"title\":\"example\"}").unwrap();
+        let mut helpers = chartfmt::ChartHelpers::default();
+        local_helpers(
+            &base.join("templates"),
+            &root.join("templates"),
+            &mut helpers,
+        );
+        let original = fs::read_to_string(base.join("templates").join(file)).unwrap();
+        let messy = original.replacen("kind: ", "kind:    ", 1);
+        assert_ne!(original, messy);
+        let report = helpers.analyze(&messy, &Default::default());
+        if file == "dashboards-json-configmap.yaml" {
+            assert_eq!(
+                report.issue.unwrap().reason,
+                "overlapping block scalar sources"
+            );
+            assert!(!report.skipped);
+        } else {
+            assert!(report.issue.is_none(), "{sub}/{file} {:?}", report.issue);
+        }
+        assert_eq!(report.output, original, "{sub}/{file}");
+        let path = root.join("templates").join(file);
+        for v in values {
+            fs::write(&path, &messy).unwrap();
+            let before = manifests(root, v);
+            assert!(!before.is_empty(), "{file} {v}");
+            fs::write(&path, &report.output).unwrap();
+            assert_eq!(before, manifests(root, v), "{file} {v}");
+        }
+    }
+}
+
+#[test]
+#[ignore = "requires extended bench cache and Helm"]
+fn delegated_document() {
+    let base = Path::new("target/bench/grafana/charts/tempo-distributed");
+    if !base.exists() {
+        eprintln!("run the extended benchmark to check Tempo");
+        return;
+    }
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path();
+    let mut helpers = chartfmt::ChartHelpers::default();
+    fs::copy(base.join("values.yaml"), root.join("values.yaml")).unwrap();
+    fs::write(
+        root.join("Chart.yaml"),
+        "apiVersion: v2\nname: tempo-distributed\nversion: 1.0.0\nappVersion: 1.0.0\n",
+    )
+    .unwrap();
+    local_helpers(
+        &base.join("templates"),
+        &root.join("templates"),
+        &mut helpers,
+    );
+    let source =
+        fs::read_to_string(base.join("templates/distributor/servicemonitor-distributor.yaml"))
+            .unwrap();
+    let path = root.join("templates/source.yaml");
+    let report = helpers.analyze(&source, &Default::default());
+    assert!(report.issue.is_none(), "{:?}", report.issue);
+    assert_eq!(report.output, source);
+    for values in [
+        "metaMonitoring.serviceMonitor.enabled=false",
+        "metaMonitoring.serviceMonitor.enabled=true",
+        "metaMonitoring.serviceMonitor.enabled=true,metaMonitoring.serviceMonitor.labels.team=infra",
+    ] {
+        fs::write(&path, &source).unwrap();
+        let baseline = manifests(root, values);
+        if values.ends_with("false") {
+            assert!(baseline.is_empty());
+        } else {
+            assert_eq!(baseline[0]["kind"].as_str(), Some("ServiceMonitor"));
+        }
+        fs::write(&path, &report.output).unwrap();
+        assert_eq!(baseline, manifests(root, values));
     }
 }

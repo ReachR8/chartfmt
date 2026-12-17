@@ -193,7 +193,7 @@ fn watch_reloads_config_and_formats_new_files() {
 fn lsp_formats_only_verified_in_memory_documents() {
     let temp = tempfile::tempdir().unwrap();
     let mut server = cli(temp.path())
-        .arg("--lsp")
+        .args(["--lsp", "--stdio"])
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .spawn()

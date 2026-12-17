@@ -247,7 +247,7 @@ fn main() -> ExitCode {
                 commands::doctor(path)
             })
         }
-        Some("--lsp") if args.len() == 1 => finish(lsp::serve()),
+        Some("--lsp") if args.len() == 1 || args[1..] == ["--stdio"] => finish(lsp::serve()),
         _ => run(false),
     }
 }
