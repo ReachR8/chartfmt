@@ -15,7 +15,12 @@ exports.run = async function () {
   }
   await waitDiagnostic(vscode.DiagnosticSeverity.Information);
   const edits = () => vscode.commands.executeCommand('vscode.executeFormatDocumentProvider', file, { tabSize: 2, insertSpaces: true });
-  assert.equal((await edits())[0].newText, 'kind: ConfigMap\n');
+  // VS Code may minimize a whole-document edit to a whitespace deletion.
+  const edit = new vscode.WorkspaceEdit();
+  edit.set(file, await edits());
+  assert.equal(await vscode.workspace.applyEdit(edit), true);
+  assert.equal(doc.getText(), 'kind: ConfigMap\n');
+  assert.equal((await edits() || []).length, 0);
   await editor.edit(e => e.insert(new vscode.Position(1, 0), '{{ if .Values.missing }}\n'));
   await waitDiagnostic(vscode.DiagnosticSeverity.Warning);
   assert.equal((await edits() || []).length, 0);
