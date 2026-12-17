@@ -89,7 +89,7 @@ fn find_charts(dir: &Path, roots: &mut Vec<String>) -> io::Result<()> {
         if kind.is_file() && name == "Chart.yaml" {
             chart = true;
         }
-        if kind.is_dir() && name == "templates" {
+        if (kind.is_dir() || kind.is_symlink()) && name == "templates" {
             templates = true;
         }
         if kind.is_dir()

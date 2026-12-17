@@ -61,6 +61,9 @@ fn discovery_parallelism_and_cache_are_transparent() {
     let temp = tempfile::tempdir().unwrap();
     let root = temp.path();
     run(root, &["--recursive", "--check"], 2);
+    let empty = run(root, &["--recursive", "--sarif"], 2);
+    let report: Value = serde_json::from_str(&empty).unwrap();
+    assert_eq!(report["runs"][0]["results"][0]["ruleId"], "chartfmt/failed");
     for name in [
         "a",
         "b/nested",

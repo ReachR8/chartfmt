@@ -1,0 +1,24 @@
+name: Test Homebrew tap
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: ['Formula/chartfmt.rb']
+permissions:
+  contents: read
+jobs:
+  install:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Install the versioned binary through the tap
+        env:
+          HOMEBREW_NO_AUTO_UPDATE: '1'
+          HOMEBREW_NO_INSTALL_CLEANUP: '1'
+        run: |
+          brew tap reachr8/chartfmt https://github.com/ReachR8/chartfmt.git
+          brew install reachr8/chartfmt/chartfmt
+          brew test reachr8/chartfmt/chartfmt
+          chartfmt --check tests/fixtures/format/loops.out.yaml

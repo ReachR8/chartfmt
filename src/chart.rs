@@ -11,6 +11,11 @@ pub struct ChartHelpers {
 }
 
 impl ChartHelpers {
+    /// Disable all resolution if an expected chart helper could not be read.
+    pub fn invalidate(&mut self) {
+        self.invalid = true;
+    }
+
     /// Index definitions from one trusted local helper source. Add all
     /// helpers for a chart before analyzing its manifests.
     pub fn add(&mut self, src: &str) {

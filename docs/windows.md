@@ -16,24 +16,24 @@ Get-Command cl.exe, link.exe
 
 If the linker is missing, check the C++ workload and SDK in Visual Studio Installer, then reopen Developer PowerShell. Both compiler tools should resolve to the Visual Studio installation.
 
-To install the latest published version and see every matching executable on PATH, run
+To install v1.1.0 from GitHub and see every matching executable on PATH, run
 
 ```powershell
-cargo install chartfmt --locked
+cargo install --git https://github.com/ReachR8/chartfmt --tag v1.1.0 --locked chartfmt
 Get-Command chartfmt -All
 chartfmt --version
 ```
 
 ## Try the demo chart
 
-For the examples below, use the v1.0.0 source tree. If you already have that checkout, skip these two commands.
+For the examples below, use the v1.1.0 source tree. If you already have that checkout, skip these two commands.
 
 ```powershell
-git clone --depth 1 --branch v1.0.0 https://github.com/ReachR8/chartfmt.git chartfmt-demo
+git clone --depth 1 --branch v1.1.0 https://github.com/ReachR8/chartfmt.git chartfmt-demo
 Set-Location chartfmt-demo
 ```
 
-Run the following from the repository root. Expect `chartfmt 1.0.0` from the version check. The explicit path selects the local build even when another chartfmt is installed.
+Run the following from the repository root. Expect `chartfmt 1.1.0` from the version check. The explicit path selects the local build even when another chartfmt is installed.
 
 ```powershell
 cargo build --locked

@@ -36,11 +36,51 @@ fn manifests(root: &Path, values: &str) -> Vec<Yaml> {
 #[test]
 #[ignore = "requires pinned bench cache and Helm"]
 fn actual_templates() {
+    check_templates(false);
+}
+
+#[test]
+#[ignore = "requires extended bench cache and Helm"]
+fn extended_templates() {
+    check_templates(true);
+}
+
+fn index_helpers(path: &Path, helpers: &mut chartfmt::ChartHelpers) {
+    for entry in fs::read_dir(path).unwrap() {
+        let file = entry.unwrap().path();
+        if file.is_dir() {
+            index_helpers(&file, helpers);
+        } else if file.extension().is_some_and(|e| e == "tpl") {
+            helpers.add(&fs::read_to_string(file).unwrap());
+        }
+    }
+}
+
+fn check_templates(extended: bool) {
     let cache = Path::new("target/bench");
-    let data: Vec<Value> =
-        serde_json::from_str(&fs::read_to_string(cache.join("results.json")).unwrap()).unwrap();
-    let charts: Vec<Value> = serde_json::from_str(include_str!("../bench/charts.json")).unwrap();
-    assert_eq!(data.len(), 693);
+    let results = if extended {
+        "extended-results.json"
+    } else {
+        "results.json"
+    };
+    let mut data: Vec<Value> =
+        serde_json::from_str(&fs::read_to_string(cache.join(results)).unwrap()).unwrap();
+    let mut charts: Vec<Value> =
+        serde_json::from_str(include_str!("../bench/charts.json")).unwrap();
+    if extended {
+        assert_eq!(data.len(), 1274);
+        data.retain(|r| r["extended"] == true);
+        assert_eq!(data.len(), 581);
+        let extra: std::collections::BTreeMap<String, Vec<String>> =
+            serde_json::from_str(include_str!("../bench/extended.json")).unwrap();
+        for (id, names) in extra {
+            for name in names {
+                charts.push(serde_json::json!({"id":id,"path":format!("charts/{name}")}));
+            }
+        }
+    } else {
+        assert_eq!(data.len(), 693);
+    }
     let mut full = 0;
     let mut count = 0;
     for row in &data {
@@ -61,17 +101,15 @@ fn actual_templates() {
         let mut helpers = chartfmt::ChartHelpers::default();
         let config = chartfmt::Config::default();
         if file.starts_with("templates/") && row["standalone_status"] != row["status"] {
-            for entry in fs::read_dir(base.join("templates")).unwrap() {
-                let path = entry.unwrap().path();
-                if path.extension().is_some_and(|e| e == "tpl") {
-                    helpers.add(&fs::read_to_string(path).unwrap());
-                }
-            }
+            index_helpers(&base.join("templates"), &mut helpers);
         }
         let inspect = |src: &str| {
             if file == "values.yaml" {
                 chartfmt::analyze_values(src, &config)
-            } else if file.starts_with("templates/_") && file.ends_with(".tpl") {
+            } else if file.starts_with("templates/")
+                && file.rsplit('/').next().unwrap().starts_with('_')
+                && file.ends_with(".tpl")
+            {
                 chartfmt::analyze_chart_helper(src, &config)
             } else {
                 helpers.analyze(src, &config)
@@ -108,6 +146,9 @@ fn actual_templates() {
             continue;
         }
         let (args, alt) = match chart {
+            "tempo-distributed" | "prometheus-redis-exporter" => {
+                ("rbac.create=true", "rbac.pspEnabled=true")
+            }
             "prometheus-node-exporter" => (
                 "serviceAccount.create=true,rbac.create=true",
                 "serviceAccount.imagePullSecrets[0].name=registry,sidecars[0].name=probe,sidecars[0].image=probe:1",
@@ -155,6 +196,11 @@ fn actual_templates() {
             assert_eq!(before, manifests(root, &values), "{chart}/{file}");
         }
         count += 1;
+    }
+    if extended {
+        assert!(full >= 521, "only {full} checked in the additional charts");
+        assert!(count >= 2);
+        return;
     }
     let original: Vec<_> = data
         .iter()
@@ -387,10 +433,6 @@ fn guarded_chart_context() {
 #[ignore = "requires extended bench cache and Helm"]
 fn delegated_document() {
     let base = Path::new("target/bench/grafana/charts/tempo-distributed");
-    if !base.exists() {
-        eprintln!("run the extended benchmark to check Tempo");
-        return;
-    }
     let temp = tempfile::tempdir().unwrap();
     let root = temp.path();
     let mut helpers = chartfmt::ChartHelpers::default();

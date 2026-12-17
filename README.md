@@ -49,37 +49,13 @@ spec:
     {{- end }}
 ```
 
-### Prometheus Node Exporter
-
-**Before**
-
-```yaml
-                mountPath: /host/proc
-                {{- with .Values.hostProcFsMount.mountPropagation }}
-                mountPropagation: {{ . }}
-                {{- end }}
-                readOnly:  true
-```
-
-**After**
-
-```yaml
-                mountPath: /host/proc
-                {{- with .Values.hostProcFsMount.mountPropagation }}
-                mountPropagation: {{ . }}
-                {{- end }}
-                readOnly: true
-```
-
 ## Install
 
 ```sh
-cargo install chartfmt --locked
+mise use -g github:ReachR8/chartfmt
 ```
 
-With mise, run `mise use -g github:ReachR8/chartfmt`.
-
-With cargo-binstall, run `cargo binstall chartfmt`.
+Get v1.1.0 from [GitHub Releases](https://github.com/ReachR8/chartfmt/releases/tag/v1.1.0) or use [Homebrew, Cargo or Docker](docs/usage.md#installation). The crate on crates.io can lag GitHub.
 
 ## Try it
 
@@ -97,6 +73,8 @@ Apply reviewed changes with `chartfmt ./my-chart --write`. If chartfmt can verif
 - [Prebuilt binaries](https://github.com/ReachR8/chartfmt/releases) and [Windows setup](docs/windows.md)
 - [Adopt chartfmt incrementally](docs/adoption.md) with YAML-only checks, Git filters and exclusions
 - [CLI usage](docs/usage.md), [configuration](docs/usage.md#configuration) and [CI](docs/usage.md#ci-and-pre-commit)
-- [Editors](prettier-plugin/README.md)
+- [VS Code extension and language server](docs/integrations.md) or [Prettier and other editors](prettier-plugin/README.md)
+- [GitHub Actions, GitLab CI, SARIF and optional formatting PRs](docs/integrations.md#github-actions)
+- [Watch mode, multi-chart checks and inline directives](docs/usage.md#working-across-charts)
 - [Why chartfmt skips Redis PodMonitor and partially formats MySQL Exporter](docs/safety.md)
 - [Development, tests and benchmarks](docs/development.md)

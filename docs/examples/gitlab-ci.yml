@@ -1,0 +1,12 @@
+# Merge into .gitlab-ci.yml and adjust ./charts to your repository.
+chartfmt:
+  stage: test
+  image:
+    name: ghcr.io/reachr8/chartfmt:1.1.0
+    entrypoint: [""]
+  script:
+    - chartfmt --recursive --sarif ./charts > chartfmt.sarif
+  artifacts:
+    when: always
+    paths:
+      - chartfmt.sarif

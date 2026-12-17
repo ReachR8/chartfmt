@@ -58,7 +58,18 @@ impl Settings {
         if self.exclude.is_empty() || path == Path::new("-") {
             return Ok(false);
         }
-        let absolute = fs::canonicalize(path)?;
+        // Editors can open a buffer before its first save.
+        let absolute = match fs::canonicalize(path) {
+            Ok(p) => p,
+            Err(e)
+                if e.kind() == io::ErrorKind::NotFound
+                    && path.is_absolute()
+                    && path.file_name().is_some() =>
+            {
+                fs::canonicalize(path.parent().unwrap())?.join(path.file_name().unwrap())
+            }
+            Err(e) => return Err(e),
+        };
         let base = fs::canonicalize(&self.base)?;
         let Ok(rel) = absolute.strip_prefix(base) else {
             return Ok(false);

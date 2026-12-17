@@ -397,11 +397,18 @@ fn run(watching: bool) -> ExitCode {
             let _ = run(true);
         }));
     }
+    let mut rows = vec![];
     if recursive {
-        files = match commands::charts(&files) {
-            Ok(roots) => roots,
-            Err(e) => return finish(Err(e)),
-        };
+        let mut charts = Vec::new();
+        for input in &files {
+            match commands::charts(std::slice::from_ref(input)) {
+                Ok(found) => charts.extend(found),
+                Err(e) => rows.push(failure(input, e)),
+            }
+        }
+        charts.sort();
+        charts.dedup();
+        files = charts;
     }
     let mut jobs = Vec::new();
     let mut contexts = Vec::new();
@@ -409,7 +416,6 @@ fn run(watching: bool) -> ExitCode {
     let mut settings_cache = HashMap::new();
     let mut changes_cache = HashMap::new();
     let mut excluded = 0;
-    let mut rows = vec![];
     let mut summary = false;
     for input in files {
         let path = Path::new(&input);
@@ -532,11 +538,24 @@ fn run(watching: bool) -> ExitCode {
                 }
             }
             // Helpers are read-only context when filtering YAML or Git paths.
-            if helper && let Ok(src) = fs::read_to_string(path) {
-                if cache_enabled {
-                    digest.update(Sha256::digest(src.as_bytes()));
+            if helper {
+                match fs::read_to_string(path) {
+                    Ok(src) => {
+                        if cache_enabled {
+                            digest.update(Sha256::digest(src.as_bytes()));
+                        }
+                        helpers.add(&src);
+                    }
+                    Err(e) => {
+                        rows.push(failure(&file, e));
+                        // Do not infer uniqueness from an incomplete helper index.
+                        helpers.invalidate();
+                        if cache_enabled {
+                            digest.update(b"unreadable");
+                        }
+                        continue;
+                    }
                 }
-                helpers.add(&src);
             }
             if !wanted
                 || ((changes.is_some() || recursive || mode == Mode::Write)

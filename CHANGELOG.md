@@ -1,5 +1,14 @@
 # Changelog
 
+## 1.1.0
+
+- Resolve more chart-local helpers, validation actions and newline boundaries. Recognize conditional dashboard entries and explain overlapping JSON and file sources.
+- Preserve standalone `# chartfmt-ignore` and `# chartfmt-off` / `# chartfmt-on` regions. Exclude Markdown templates and handle literal expressions in values files.
+- Add `--init`, `--doctor`, `--watch`, `--recursive`, `--jobs`, `--cache` and terminal diff colors. Writes remain opt-in.
+- Provide a stdio language server, a VS Code extension with diagnostics, SARIF 2.1.0 and GitHub Actions annotations. Changed files report the first edit line.
+- Add a GHCR container, Homebrew installation and examples for GitLab CI and optional formatting pull requests.
+- Extend the benchmark to 30 charts. Fully check 681 of the original 693 files in chart mode and 1,202 of 1,274 across the larger set. Report Markdown exclusions separately.
+
 ## 1.0.0
 
 - Check complex Helm templates with guarded parent mappings, nested list loops, range fallback branches and trimmed list-item mappings. Preserve literal and folded configuration blocks.

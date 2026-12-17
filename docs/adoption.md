@@ -52,13 +52,13 @@ jobs:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
-      - uses: ReachR8/chartfmt@v1.0.0
+      - uses: ReachR8/chartfmt@v1.1.0
         with:
           path: charts/my-app
           yaml-only: true
           changed-since: ${{ github.event.pull_request.base.sha }}
 ```
 
-The Action checks one chart or file. Omit both filters for a full check. Use v1.0.0 or newer for these inputs. Regularly run a full check too, especially after changing shared helpers, values or configuration. A Git filter checks paths only and does not follow Helm dependencies.
+The Action checks one chart or file by default. Set `recursive: 'true'` to discover charts below a directory. Omit both filters for a full check. Use v1.0.0 or newer for these inputs. Regularly run a full check too, especially after changing shared helpers, values or configuration. A Git filter checks paths only and does not follow Helm dependencies.
 
 A formatting check does not run Helm. Compare [rendered manifests](usage.md#compare-helm-renders-in-a-posix-shell) with representative values before merging.
