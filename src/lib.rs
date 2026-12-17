@@ -15,6 +15,7 @@
 //! Template expressions are modeled structurally. Their runtime values are unknown.
 
 mod chart;
+mod directives;
 pub use chart::ChartHelpers;
 mod helpers;
 mod report;
@@ -168,8 +169,54 @@ impl Config {
         Ok(config)
     }
 }
+/// Analyze a values file as YAML. Helm does not parse actions here until
+/// another template explicitly calls tpl. Preserve all expression lines and
+/// compare the actual (unmasked) YAML event stream before accepting any edit.
+pub fn analyze_values(src: &str, config: &Config) -> Report {
+    if !src.contains("{{") {
+        return analyze_with(src, config);
+    }
+    let attempt = || -> Result<String> {
+        let original = events(src)?;
+        let formatted = format_with(&src.replace("{{", "__"), config)?;
+        if src.lines().count() != formatted.lines().count() {
+            return Err("values line count changed");
+        }
+        let output = src
+            .split_inclusive('\n')
+            .zip(formatted.split_inclusive('\n'))
+            .map(|(a, b)| {
+                if a.contains("{{") || a.contains("}}") {
+                    a
+                } else {
+                    b
+                }
+            })
+            .collect::<String>();
+        if events(&output)? != original {
+            return Err("YAML structure or scalar changed");
+        }
+        Ok(output)
+    };
+    match attempt() {
+        Ok(output) => Report {
+            output,
+            issue: None,
+            skipped: false,
+        },
+        Err(reason) => Report {
+            output: src.to_owned(),
+            skipped: true,
+            issue: Some(Diagnostic { line: 1, reason }),
+        },
+    }
+}
+
 /// Analyze a chart's underscore-prefixed helper file, preserving literal gaps.
 pub fn analyze_chart_helper(src: &str, config: &Config) -> Report {
+    if src.contains("# chartfmt-") {
+        return analyze_with(src, config);
+    }
     if !src.contains(['\t', '\0'])
         && !src.replace("\r\n", "").contains('\r')
         && let Ok(actions) = scan::scan(src)
@@ -198,6 +245,11 @@ pub fn analyze_chart_helper(src: &str, config: &Config) -> Report {
 
 /// Format an entire source string, failing if any part cannot be verified.
 pub fn format_with(src: &str, config: &Config) -> Result<String> {
+    let protection = directives::Protection::parse(src).map_err(|e| e.reason)?;
+    let formatted = format_inner(src, config, &protection)?;
+    protection.restore(src, formatted)
+}
+fn format_inner(src: &str, config: &Config, protection: &directives::Protection) -> Result<String> {
     if src.contains('\t') || src.replace("\r\n", "").contains('\r') {
         return Err("tabs or unsupported line endings");
     }
@@ -249,13 +301,14 @@ pub fn format_with(src: &str, config: &Config) -> Result<String> {
         return Err("right trim can join YAML lines");
     }
     let templated = !actions.is_empty();
-    let fixed_columns = templated
-        && !(actions
-            .iter()
-            .all(|a| !a.left && !a.right && a.body().ends_with("| quote"))
-            && src
-                .lines()
-                .all(|line| matches!(template::classify(line), Ok(Line::Yaml))))
+    let fixed_columns = protection.active()
+        || templated
+            && !(actions
+                .iter()
+                .all(|a| !a.left && !a.right && a.body().ends_with("| quote"))
+                && src
+                    .lines()
+                    .all(|line| matches!(template::classify(line), Ok(Line::Yaml))))
         || src.lines().any(|line| {
             let s = line.trim_start_matches(' ');
             let body = s.strip_prefix("- ").unwrap_or(s).trim_start_matches(' ');
@@ -410,6 +463,7 @@ pub fn format_with(src: &str, config: &Config) -> Result<String> {
     if quoted.is_some() {
         return Err("multiline quoted value");
     }
+    let out = protection.restore(src, out)?;
     if out == src {
         if templated {
             template::variants(src, true)?;
@@ -684,7 +738,10 @@ fn trim_issue(src: &str) -> Result<Option<usize>> {
         .rev()
     {
         let kind = template::classify(line)?;
-        trailing &= line.trim().is_empty() || matches!(kind, Line::End);
+        if line.trim().is_empty() {
+            continue;
+        }
+        trailing &= matches!(kind, Line::End);
         if scan::scan(line)?.iter().any(|a| a.right)
             && !(matches!(kind, Line::Inline(_))
                 || next_left
@@ -705,7 +762,11 @@ fn trim_issue(src: &str) -> Result<Option<usize>> {
                 || next_control
                     && matches!(kind, Line::End | Line::If)
                     && !line.trim_start().starts_with("{{-")
-                || next_nindent && matches!(kind, Line::Comment | Line::If))
+                || next_nindent
+                    && matches!(
+                        kind,
+                        Line::Comment | Line::If | Line::Else | Line::Range | Line::End
+                    ))
         {
             issue = Some(i + 1);
         }
@@ -716,7 +777,12 @@ fn trim_issue(src: &str) -> Result<Option<usize>> {
         }
         next_control = matches!(kind, Line::If | Line::Range | Line::End | Line::Helper(_))
             && line.starts_with("{{ ");
-        next_nindent = matches!(kind, Line::Helper(_)) && line.contains("| nindent ");
+        next_nindent = matches!(kind, Line::Helper(_))
+            && scan::scan(line)?.first().is_some_and(|a| {
+                a.body()
+                    .rsplit_once('|')
+                    .is_some_and(|(_, last)| last.trim_start().starts_with("nindent "))
+            });
     }
     Ok(issue)
 }

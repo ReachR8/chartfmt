@@ -41,7 +41,7 @@ fn helper_name(name: &str) -> bool {
         })
 }
 
-fn expression(s: &str) -> bool {
+pub(super) fn expression(s: &str) -> bool {
     let mut depth = 0;
     let mut quoted = None;
     let mut escaped = false;
@@ -107,6 +107,7 @@ fn expression(s: &str) -> bool {
                     | "div"
                     | "mod"
                     | "floor"
+                    | "float64"
                     | "add1"
                     | "pick"
                     | "default"
@@ -130,6 +131,10 @@ fn expression(s: &str) -> bool {
                     | "lookup"
                     | "semverCompare"
                     | "append"
+                    | "prepend"
+                    | "fromJsonArray"
+                    | "fromJson"
+                    | "typeOf"
                     | "dateInZone"
                     | "now"
                     | "regexReplaceAll"
@@ -174,6 +179,7 @@ fn expression(s: &str) -> bool {
                     | "trimPrefix"
                     | "omit"
                     | "kindIs"
+                    | "kindOf"
                     | "set"
                     | "until"
                     | "concat"
@@ -202,7 +208,7 @@ fn expression(s: &str) -> bool {
         })
     })
 }
-fn binding(s: &str) -> bool {
+pub(super) fn binding(s: &str) -> bool {
     s.split_once(":=")
         .or_else(|| s.split_once(" = "))
         .is_some_and(|(vars, rhs)| {
@@ -227,7 +233,10 @@ fn scalar_action(s: &str) -> bool {
             || s.contains("(dict ")
             || s.contains("( dict ")
             || s.contains("(print "))
-        || s.starts_with("template ") && s.contains("(tuple ")
+        || s.starts_with("template ") && (s.contains("(tuple ") || s.contains("(dict "))
+        || s == ". | quote"
+        || s.starts_with("int ")
+        || s.starts_with("int64 ")
         || s.starts_with("include ") && s.split_whitespace().nth(2).is_some_and(field)
         || s.starts_with(".Release.") && s.ends_with("| quote")
         || s.starts_with("randAlphaNum ")
@@ -263,6 +272,7 @@ fn scalar_action(s: &str) -> bool {
     let parts = s.split_whitespace().collect::<Vec<_>>();
     match parts.as_slice() {
         ["include" | "template", name, "." | "$"] => helper_name(name),
+        ["include" | "template", name, var] if key_variable(var).is_some() => helper_name(name),
         [p] => {
             *p == "."
                 || p.strip_prefix(['.', '$']).is_some_and(|v| {
@@ -588,6 +598,17 @@ pub fn classify(line: &str) -> Result<Line, &'static str> {
         if body.strip_prefix("- ").unwrap_or(body).starts_with("/*") && body.ends_with("*/") {
             return Ok(Line::Comment);
         }
+        // required on a missing key of a literal empty dict always aborts.
+        // A successful render cannot emit a scalar here.
+        if let Some(message) = action
+            .strip_prefix("required ")
+            .and_then(|s| s.strip_suffix(" (index (dict) \".\")"))
+            && message.starts_with('"')
+            && message.ends_with('"')
+            && message.matches('"').count() == 2
+        {
+            return Ok(Line::Comment);
+        }
         if let Some(arg) = action.strip_prefix("fail ")
             && expression(arg)
         {
@@ -663,7 +684,8 @@ pub fn classify(line: &str) -> Result<Line, &'static str> {
         }
         if !actions[0].left
             && !actions[0].right
-            && matches!(words.as_slice(),["include" | "template", name, "." | "$"] if helper_name(name))
+            && (matches!(words.as_slice(),["include" | "template", name, "." | "$"] if helper_name(name))
+                || matches!(words.as_slice(),["include" | "template", name, var] if helper_name(name) && key_variable(var).is_some()))
             && prefix.len() <= 128
         {
             return Ok(Line::Helper(prefix.len()));
@@ -879,6 +901,91 @@ pub(super) fn branch_location(src: &str) -> Option<usize> {
     let offset = (at.as_ptr() as usize).checked_sub(src.as_ptr() as usize)?;
     Some(src.get(..offset)?.bytes().filter(|&b| b == b'\n').count() + 1)
 }
+pub(super) fn source_conflict(src: &str) -> Option<usize> {
+    let lines: Vec<_> = src
+        .lines()
+        .map(|s| classify(s).map(|k| (k, s)))
+        .collect::<Result<_, _>>()
+        .ok()?;
+    competing_sources(&lines)
+}
+
+fn competing_sources(lines: &[(Line, &str)]) -> Option<usize> {
+    fn guard(s: &str) -> Option<&str> {
+        let action = s
+            .trim()
+            .strip_prefix("{{- if hasKey ")?
+            .strip_suffix(" }}")?;
+        let (var, key) = action.split_once(' ')?;
+        (key_variable(var).is_some() && helper_name(key)).then_some(var)
+    }
+    lines.windows(8).position(|window|{
+        matches!(window,[(Line::IndentedKey(_),_),(Line::If,a),(Line::Yaml,header),(Line::Helper(_),_),(Line::End,_),(Line::If,b),(Line::Helper(_),_),(Line::End,_)]
+            if matches!(header.trim(),"|-"|"|"|"|+"|">"|">-"|">+") && guard(a).is_some() && guard(a)==guard(b))
+    }).map(|i|i+6)
+}
+
+enum Flag<'a> {
+    Set(&'a str, bool),
+    Test(&'a str),
+}
+// Recognize a single declaration followed by monotone updates in a range.
+// Unknown writes or shadowed bindings keep the normal independent branches.
+fn boolean_guards<'a>(lines: &[(Line, &'a str)]) -> std::collections::HashMap<&'a str, Flag<'a>> {
+    use std::collections::HashMap;
+    let mut result = HashMap::new();
+    let body = |s: &'a str| {
+        s.trim()
+            .strip_prefix("{{- ")
+            .and_then(|s| s.strip_suffix(" }}"))
+            .unwrap_or("")
+    };
+    let mut budget = 100_000usize;
+    for &(kind, s) in lines {
+        if !matches!(kind, Line::Comment) {
+            continue;
+        }
+        let Some(var) = body(s).strip_suffix(" := false").and_then(key_variable) else {
+            continue;
+        };
+        let Some(left) = budget.checked_sub(lines.len()) else {
+            break;
+        };
+        budget = left;
+        let update = format!("{var} = true");
+        let test = format!("if not {var}");
+        let mut assignments = Vec::new();
+        let mut tests = Vec::new();
+        let mut declared = false;
+        let mut valid = true;
+        for &(k, line) in lines {
+            if !line.contains(var) {
+                continue;
+            }
+            let action = body(line);
+            if line == s && !declared {
+                declared = true;
+            } else if declared && action == update && matches!(k, Line::Comment) {
+                assignments.push(line);
+            } else if declared && action == test && matches!(k, Line::If) {
+                tests.push(line);
+            } else {
+                valid = false;
+                break;
+            }
+        }
+        if valid && !assignments.is_empty() && !tests.is_empty() {
+            result.insert(s, Flag::Set(var, false));
+            for line in assignments {
+                result.insert(line, Flag::Set(var, true));
+            }
+            for line in tests {
+                result.insert(line, Flag::Test(var));
+            }
+        }
+    }
+    result
+}
 fn variants_at<'a>(
     src: &'a str,
     unchanged: bool,
@@ -1019,6 +1126,10 @@ fn variants_at<'a>(
             };
         }
     }
+    let flags = boolean_guards(&lines);
+    if competing_sources(&lines).is_some() {
+        return Err("overlapping block scalar sources");
+    }
     fold_equivalent(&mut lines)?;
     if preflight(&lines) == Err("too many reachable branches") {
         group_guarded_children(&mut lines);
@@ -1053,13 +1164,21 @@ fn variants_at<'a>(
         let mut out = String::new();
         let mut stack = Vec::new();
         let mut active = true;
+        let mut values = std::collections::HashMap::<&str, bool>::new();
         for &(kind, s) in &lines {
             match kind {
                 Line::If | Line::Range => {
                     let start = matches!(kind, Line::Range).then_some(out.len());
 
                     stack.push((active, false, start));
-                    active = active && choose();
+                    active = active
+                        && flags
+                            .get(s)
+                            .and_then(|op| match op {
+                                Flag::Test(var) => values.get(var).map(|v| !*v),
+                                _ => None,
+                            })
+                            .unwrap_or_else(&mut choose);
                 }
                 Line::Else => {
                     let (parent, seen, start) = stack.last_mut().ok_or("unexpected else")?;
@@ -1080,6 +1199,11 @@ fn variants_at<'a>(
                         finish_range(&mut out, begin, repeat, budget)?;
                     }
                     active = parent;
+                }
+                Line::Comment if active => {
+                    if let Some(Flag::Set(var, value)) = flags.get(s) {
+                        values.insert(var, *value);
+                    }
                 }
                 Line::NestedIndent(n) if active => {
                     if choose() {

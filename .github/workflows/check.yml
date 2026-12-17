@@ -3,6 +3,14 @@ on: [push, pull_request]
 permissions:
   contents: read
 jobs:
+  container:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: docker build -t chartfmt .
+      - run: bash .github/scripts/test-image.sh
   portability:
     strategy:
       matrix:
@@ -31,6 +39,11 @@ jobs:
           cargo build --locked
           npm ci --prefix prettier-plugin --ignore-scripts
           PATH="$PWD/target/debug:$PATH" npm test --prefix prettier-plugin
+      - name: Test VS Code integration
+        run: |
+          npm ci --prefix vscode --ignore-scripts
+          npm run package --prefix vscode
+          PATH="$PWD/target/debug:$PATH" xvfb-run -a npm test --prefix vscode
       - name: Compare Helm manifests
         run: |
           archive=helm-v4.3.3-linux-amd64.tar.gz
@@ -41,7 +54,9 @@ jobs:
           HELM="$PWD/linux-amd64/helm" cargo test --locked --test helm -- --ignored
       - run: cargo build --release --locked
       - name: Check pinned chart corpus
-        run: cargo run --locked --release --example benchmark
+        run: |
+          cargo run --locked --release --example benchmark
+          cargo run --locked --release --example benchmark -- --extended
       - name: Test changed upstream templates
         run: HELM="$PWD/linux-amd64/helm" cargo test --locked --test real -- --ignored
       - uses: actions/checkout@v4

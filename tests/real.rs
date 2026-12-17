@@ -54,7 +54,30 @@ fn actual_templates() {
             .join(entry["id"].as_str().unwrap())
             .join(entry["path"].as_str().unwrap());
         let src = fs::read_to_string(base.join(file)).unwrap();
-        let report = chartfmt::analyze(&src);
+        if row["status"] == "excluded" {
+            assert!(file.to_ascii_lowercase().ends_with(".md.gotmpl"));
+            continue;
+        }
+        let mut helpers = chartfmt::ChartHelpers::default();
+        let config = chartfmt::Config::default();
+        if file.starts_with("templates/") && row["standalone_status"] != row["status"] {
+            for entry in fs::read_dir(base.join("templates")).unwrap() {
+                let path = entry.unwrap().path();
+                if path.extension().is_some_and(|e| e == "tpl") {
+                    helpers.add(&fs::read_to_string(path).unwrap());
+                }
+            }
+        }
+        let inspect = |src: &str| {
+            if file == "values.yaml" {
+                chartfmt::analyze_values(src, &config)
+            } else if file.starts_with("templates/_") && file.ends_with(".tpl") {
+                chartfmt::analyze_chart_helper(src, &config)
+            } else {
+                helpers.analyze(src, &config)
+            }
+        };
+        let report = inspect(&src);
         let supported = report.issue.is_none() && !report.skipped;
         assert_eq!(
             supported,
@@ -78,7 +101,7 @@ fn actual_templates() {
             fs::write(root.join("values.yaml"), &report.output).unwrap();
             assert_eq!(before, manifests(root, "probe=true"), "{chart}");
         }
-        let second = chartfmt::analyze(&report.output);
+        let second = inspect(&report.output);
         assert_eq!(second.output, report.output, "{chart}/{file}");
         assert_eq!(second.skipped, report.skipped);
         if src == report.output || row["group"] != "template" {

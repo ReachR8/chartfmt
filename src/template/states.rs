@@ -88,6 +88,23 @@ impl State {
     }
 }
 
+// A loop containing only assignments and conditionals cannot introduce a YAML node.
+fn silent_range(lines: &[(Line, &str)]) -> bool {
+    let mut depth = 0;
+    for (kind, s) in lines {
+        match kind {
+            Line::If => depth += 1,
+            Line::End if depth == 0 => return true,
+            Line::End => depth -= 1,
+            Line::Else if depth > 0 => {}
+            Line::Comment => {}
+            Line::Yaml if s.trim().is_empty() => {}
+            _ => return false,
+        }
+    }
+    false
+}
+
 // An outer loop producing only a nested list loop may have local
 // assignments first. The inner loop still has to pass the usual shape check.
 fn nested_range(lines: &[(Line, &str)]) -> bool {
@@ -130,7 +147,7 @@ pub(super) fn check<'a>(lines: &[(Line, &'a str)], at: &mut &'a str) -> Result<V
         match k {
             Line::If | Line::Range => {
                 let range = matches!(k, Line::Range);
-                if range && !nested_range(&lines[i..]) {
+                if range && !silent_range(&lines[i..]) && !nested_range(&lines[i..]) {
                     let entry = lines[i..]
                         .iter()
                         .find(|(k, s)| {

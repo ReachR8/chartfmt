@@ -43,20 +43,41 @@ jobs:
           name: ${{ matrix.asset }}
           path: dist/*
           if-no-files-found: error
-  draft:
-    if: github.ref_type == 'tag'
-    needs: build
+  editor:
     runs-on: ubuntu-latest
-    permissions:
-      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: bash .github/scripts/check-version.sh
+      - run: |
+          npm ci --prefix vscode --ignore-scripts
+          npm run package --prefix vscode
+          version=$(node -p 'require("./vscode/package.json").version')
+          mkdir dist
+          mv vscode/chartfmt.vsix "dist/chartfmt-${version}.vsix"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: chartfmt-vsix
+          path: dist/*
+          if-no-files-found: error
+  bundle:
+    needs: [build, editor]
+    runs-on: ubuntu-latest
     steps:
       - uses: actions/download-artifact@v4
         with:
           path: dist
           merge-multiple: true
       - working-directory: dist
-        env:
-          GH_TOKEN: ${{ github.token }}
         run: |
+          set -euo pipefail
+          test "$(find . -type f | wc -l)" -eq 5
           sha256sum chartfmt-* > SHA256SUMS
-          gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --verify-tag --draft --generate-notes chartfmt-* SHA256SUMS
+          sha256sum --check SHA256SUMS
+      - uses: actions/upload-artifact@v4
+        with:
+          name: chartfmt-release
+          path: dist/*
+          if-no-files-found: error

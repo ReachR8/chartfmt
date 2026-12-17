@@ -1,0 +1,26 @@
+{
+  "charts": [
+    "prometheus",
+    "prometheus-mysql-exporter",
+    "prometheus-redis-exporter",
+    "prometheus-postgres-exporter",
+    "prometheus-kafka-exporter",
+    "prometheus-snmp-exporter",
+    "prometheus-json-exporter",
+    "prometheus-elasticsearch-exporter",
+    "prometheus-mongodb-exporter",
+    "prometheus-windows-exporter"
+  ],
+  "grafana": [
+    "grafana-mcp",
+    "synthetic-monitoring-agent",
+    "tempo",
+    "tempo-distributed"
+  ],
+  "extra1": [
+    "argo-events",
+    "argo-workflows",
+    "argo-rollouts",
+    "argocd-apps"
+  ]
+}

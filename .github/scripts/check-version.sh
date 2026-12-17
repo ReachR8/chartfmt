@@ -9,3 +9,7 @@ if ! awk '/^  version:/ {found=1; next} /^  [^ ]/ {found=0} found && $1=="defaul
   echo "::error file=action.yml::Set the binary version default to v$version"
   exit 1
 fi
+if [[ $(node -p 'require("./vscode/package.json").version') != "$version" ]]; then
+  echo "::error file=vscode/package.json::Set the extension version to $version"
+  exit 1
+fi

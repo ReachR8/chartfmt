@@ -20,6 +20,16 @@ trap 'rm -f "$tmp/$asset" "$tmp/SHA256SUMS"; rmdir "$tmp"' EXIT
   chmod +x "$asset"
 )
 args=(--check)
+case "${CHARTFMT_RECURSIVE:-false}" in
+  true) args+=(--recursive) ;;
+  false) ;;
+  *) echo "recursive must be true or false" >&2; exit 2 ;;
+esac
+case "${CHARTFMT_ANNOTATIONS:-false}" in
+  true) args+=(--github) ;;
+  false) ;;
+  *) echo "annotations must be true or false" >&2; exit 2 ;;
+esac
 case "${CHARTFMT_YAML_ONLY:-false}" in
   true) args+=(--yaml-only) ;;
   false) ;;

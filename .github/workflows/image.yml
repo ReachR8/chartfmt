@@ -1,0 +1,37 @@
+name: Publish container
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+permissions:
+  contents: read
+  packages: write
+jobs:
+  publish:
+    if: github.repository == 'ReachR8/chartfmt' && github.ref_type == 'tag' && !github.event.release.prerelease
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: bash .github/scripts/check-version.sh
+      - name: Build and smoke test
+        run: |
+          docker build -t chartfmt .
+          bash .github/scripts/test-image.sh
+      - name: Push verified version to GHCR
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          image=ghcr.io/reachr8/chartfmt
+          echo "$GH_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          tags=("$GITHUB_REF_NAME" "${GITHUB_REF_NAME#v}")
+          latest=$(gh release view --repo "$GITHUB_REPOSITORY" --json tagName -q .tagName)
+          if [[ "$GITHUB_REF_NAME" == "$latest" ]]; then tags+=(latest); fi
+          for tag in "${tags[@]}"; do
+            docker tag chartfmt "$image:$tag"
+            docker push "$image:$tag"
+          done
+          docker pull "$image:$GITHUB_REF_NAME"
+          [[ $(docker run --rm "$image:$GITHUB_REF_NAME" --version) == "chartfmt ${GITHUB_REF_NAME#v}" ]]

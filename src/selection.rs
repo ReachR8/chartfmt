@@ -8,6 +8,7 @@ use std::{
 
 pub struct Settings {
     pub format: chartfmt::Config,
+    pub path: PathBuf,
     base: PathBuf,
     exclude: Vec<Pattern>,
 }
@@ -47,6 +48,7 @@ impl Settings {
         let base = std::path::absolute(path).map_err(|e| e.to_string())?;
         Ok(Self {
             format: chartfmt::Config::parse(&value.to_string())?,
+            path: base.clone(),
             base: base.parent().unwrap().to_owned(),
             exclude,
         })
@@ -72,6 +74,13 @@ impl Settings {
             )
         }))
     }
+}
+
+pub fn values(path: &Path) -> bool {
+    matches!(
+        path.file_name().and_then(|n| n.to_str()),
+        Some("values.yaml" | "values.yml")
+    ) && !path.ancestors().skip(1).any(|p| p.ends_with("templates"))
 }
 
 pub fn yaml(path: &Path) -> bool {

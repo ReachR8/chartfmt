@@ -13,14 +13,22 @@ inputs:
   changed-since:
     description: Compare the working tree against the merge base with this Git reference
     default: ''
+  recursive:
+    description: Discover all charts below path
+    default: 'false'
+  annotations:
+    description: Report findings as inline GitHub annotations (requires chartfmt 1.1+)
+    default: 'true'
   version:
     description: Release tag of the chartfmt binary
-    default: v1.0.0
+    default: v1.1.0
 runs:
   using: composite
   steps:
     - shell: bash
       env:
+        CHARTFMT_RECURSIVE: ${{ inputs.recursive }}
+        CHARTFMT_ANNOTATIONS: ${{ inputs.annotations }}
         CHARTFMT_VERSION: ${{ inputs.version }}
         CHARTFMT_PATH: ${{ inputs.path }}
         CHARTFMT_YAML_ONLY: ${{ inputs.yaml-only }}

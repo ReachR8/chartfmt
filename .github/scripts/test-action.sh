@@ -19,6 +19,8 @@ run() { bash .github/scripts/check-release.sh; }
 [[ $(run) == $'<--check>\n<--yaml-only>\n<--changed-since>\n<origin/main>\n<-->\n<charts/my app>' ]]
 unset CHARTFMT_CHANGED_SINCE CHARTFMT_YAML_ONLY
 [[ $(run) == $'<--check>\n<-->\n<charts/my app>' ]]
+export CHARTFMT_RECURSIVE=true CHARTFMT_ANNOTATIONS=true
+[[ $(run) == $'<--check>\n<--recursive>\n<--github>\n<-->\n<charts/my app>' ]]
 export CORRUPT=1
 if run 2>"$work/error"; then exit 1; fi
 grep -q 'Checksum mismatch' "$work/error"

@@ -1,5 +1,12 @@
+mod cache;
+mod commands;
+mod lsp;
+mod output;
 mod selection;
+use rayon::prelude::*;
 use selection::{Changes, Settings};
+use sha2::{Digest, Sha256};
+use std::io::IsTerminal;
 use std::{
     collections::{HashMap, HashSet},
     env, fs,
@@ -18,6 +25,16 @@ Preview one chart, file or stdin (default or -). Incomplete previews warn on std
 --config PATH  Override .chartfmt.toml discovery with a TOML or JSON file\n--diff     Show unified changes without writing
 --json     Machine-readable report (implies --check)
 --verbose  Explain file decisions on stderr
+--recursive   Find charts below each input directory
+--watch       Recheck on save (use --write to apply changes)
+--jobs N      Worker threads (1-64, default up to 8)
+--cache       Reuse clean content fingerprints
+--color MODE  Diff color: auto, always or never
+--github      GitHub Actions annotations (implies --check)
+--sarif       SARIF 2.1.0 report (implies --check)
+--init [DIR]   Create .chartfmt.toml without overwriting
+--doctor [DIR] Show tool versions and config resolution
+--lsp         Serve the Language Server Protocol over stdio
 --version  Show version
 --check    Report files needing formatting without writing
 --write    Replace changed files, one at a time
@@ -31,7 +48,7 @@ enum Mode {
     Diff,
 }
 
-fn replace(path: &Path, src: &str) -> io::Result<()> {
+fn replace(path: &Path, before: &str, src: &str) -> io::Result<()> {
     let meta = fs::symlink_metadata(path)?;
     if !meta.is_file() || meta.permissions().readonly() {
         return Err(io::Error::other("expected writable regular file"));
@@ -40,6 +57,9 @@ fn replace(path: &Path, src: &str) -> io::Result<()> {
     temp.write_all(src.as_bytes())?;
     temp.as_file().set_permissions(meta.permissions())?;
     temp.as_file().sync_all()?;
+    if fs::read_to_string(path)? != before {
+        return Err(io::Error::other("file changed during formatting"));
+    }
     temp.persist(path)?;
     Ok(())
 }
@@ -81,30 +101,66 @@ fn discover(path: &Path, files: &mut Vec<String>) -> io::Result<()> {
 }
 
 use serde_json::{Value, json};
-use similar::TextDiff;
-fn process(
+struct Context {
+    helpers: chartfmt::ChartHelpers,
+    digest: [u8; 32],
+}
+struct Analysis {
+    src: String,
+    report: chartfmt::Report,
+    key: Option<[u8; 32]>,
+    cached: bool,
+}
+fn analyze(
     name: &str,
-    mode: Mode,
     directory: bool,
     config: &chartfmt::Config,
-    helpers: &chartfmt::ChartHelpers,
-) -> io::Result<Value> {
+    context: &Context,
+    cache: Option<&cache::Cache>,
+) -> io::Result<Analysis> {
     let mut src = String::new();
     if name == "-" {
         io::stdin().read_to_string(&mut src)?;
     } else {
         src = fs::read_to_string(name)?;
     }
-    let report = if directory
+    let helper = directory
         && Path::new(name)
             .file_name()
             .and_then(|s| s.to_str())
-            .is_some_and(|s| s.starts_with('_') && s.ends_with(".tpl"))
-    {
+            .is_some_and(|s| s.starts_with('_') && s.ends_with(".tpl"));
+    let values = !directory && selection::values(Path::new(name));
+    let lookup = cache.map(|c| c.lookup(&src, config, (helper, values), &context.digest));
+    let cached = lookup.is_some_and(|(_, hit)| hit);
+    let report = if cached {
+        chartfmt::Report {
+            output: src.clone(),
+            skipped: false,
+            issue: None,
+        }
+    } else if values {
+        chartfmt::analyze_values(&src, config)
+    } else if helper {
         chartfmt::analyze_chart_helper(&src, config)
     } else {
-        helpers.analyze(&src, config)
+        context.helpers.analyze(&src, config)
     };
+    Ok(Analysis {
+        src,
+        report,
+        key: lookup.map(|(key, _)| key),
+        cached,
+    })
+}
+fn process(
+    name: &str,
+    mode: Mode,
+    directory: bool,
+    config: &chartfmt::Config,
+    analysis: Analysis,
+    color: bool,
+) -> io::Result<Value> {
+    let Analysis { src, report, .. } = analysis;
     let output = &report.output;
     let changed = *output != src;
     let status = if report.skipped {
@@ -137,19 +193,13 @@ fn process(
             }
         }
         Mode::Write if changed && (config.partial_writes || report.issue.is_none()) => {
-            replace(Path::new(name), output)?
+            replace(Path::new(name), &src, output)?
         }
-        Mode::Diff if changed => write!(
-            io::stdout(),
-            "{}",
-            TextDiff::from_lines(src.as_str(), output.as_str())
-                .unified_diff()
-                .header(&format!("a/{name}"), &format!("b/{name}"))
-        )?,
+        Mode::Diff if changed => output::diff(name, &src, output, color)?,
         _ => {}
     }
     Ok(
-        json!({"path":name,"status":status,"changed":changed,"action":report.issue.and_then(|d|d.action(&src)),"line":report.issue.map(|d|d.line),"reason":report.issue.map(|d|d.reason),"hint":report.issue.map(|d|d.hint())}),
+        json!({"path":name,"status":status,"changed":changed,"action":report.issue.and_then(|d|d.action(&src)),"line":report.issue.map(|d|d.line).or_else(||changed.then(||output::first_change(&src,output))),"reason":report.issue.map(|d|d.reason),"hint":report.issue.map(|d|d.hint())}),
     )
 }
 fn failure(file: &str, err: io::Error) -> Value {
@@ -177,7 +227,38 @@ fn discover_config(file: &str) -> Result<Option<Settings>, String> {
     }
     Ok(None)
 }
+fn finish(result: io::Result<()>) -> ExitCode {
+    if let Err(e) = result {
+        eprintln!("chartfmt: {e}");
+        return 2.into();
+    }
+    ExitCode::SUCCESS
+}
 fn main() -> ExitCode {
+    let args: Vec<_> = env::args().skip(1).collect();
+    match args.first().map(String::as_str) {
+        Some("--init" | "--doctor")
+            if args.len() <= 2 && args.get(1).is_none_or(|s| !s.starts_with('-')) =>
+        {
+            let path = Path::new(args.get(1).map_or(".", String::as_str));
+            finish(if args[0] == "--init" {
+                commands::init(path)
+            } else {
+                commands::doctor(path)
+            })
+        }
+        Some("--lsp") if args.len() == 1 => finish(lsp::serve()),
+        _ => run(false),
+    }
+}
+fn run(watching: bool) -> ExitCode {
+    let mut cache_enabled = false;
+    let mut recursive = false;
+    let mut watch = false;
+    let mut workers = None;
+    let mut color = io::stdout().is_terminal() && env::var_os("NO_COLOR").is_none();
+    let mut github = false;
+    let mut sarif = false;
     let mut yaml_only = false;
     let mut changes = None;
     let mut verbose = false;
@@ -209,6 +290,32 @@ fn main() -> ExitCode {
                     }
                 }
             }
+            "--cache" => cache_enabled = true,
+            "--watch" => watch = true,
+            "--recursive" => recursive = true,
+            "--github" => github = true,
+            "--sarif" => sarif = true,
+            "--jobs" if workers.is_none() => {
+                workers = args
+                    .next()
+                    .and_then(|v| v.parse::<usize>().ok())
+                    .filter(|n| (1..=64).contains(n));
+                if workers.is_none() {
+                    eprintln!("--jobs needs an integer from 1 to 64");
+                    return 2.into();
+                }
+            }
+            "--color" => match args.next().as_deref() {
+                Some("always") => color = true,
+                Some("never") => color = false,
+                Some("auto") => {
+                    color = io::stdout().is_terminal() && env::var_os("NO_COLOR").is_none()
+                }
+                _ => {
+                    eprintln!("--color needs auto, always or never");
+                    return 2.into();
+                }
+            },
             "--yaml-only" => yaml_only = true,
             "--changed" if changes.is_none() => changes = Some(Changes::WorkingTree),
             "--changed-since" if changes.is_none() => {
@@ -236,12 +343,22 @@ fn main() -> ExitCode {
             _ => files.push(arg),
         }
     }
-    if json_output && mode == Mode::Preview {
+    if [json_output, github, sarif]
+        .into_iter()
+        .filter(|&v| v)
+        .count()
+        > 1
+    {
+        eprintln!("Choose one of --json, --github or --sarif");
+        return 2.into();
+    }
+    let machine = json_output || github || sarif;
+    if (watch || machine) && mode == Mode::Preview {
         mode = Mode::Check;
     }
     if files.is_empty() {
         files.push(
-            if changes.is_some() || yaml_only {
+            if changes.is_some() || yaml_only || watch || recursive {
                 "."
             } else {
                 "-"
@@ -249,7 +366,7 @@ fn main() -> ExitCode {
             .into(),
         )
     }
-    if (changes.is_some() || yaml_only) && files.iter().any(|s| s == "-") {
+    if (changes.is_some() || yaml_only || watch || recursive) && files.iter().any(|s| s == "-") {
         eprintln!("File selection requires paths, not stdin");
         return 2.into();
     }
@@ -262,9 +379,29 @@ fn main() -> ExitCode {
         return 2.into();
     }
 
-    if json_output && mode != Mode::Check {
-        eprintln!("--json requires --check");
+    if machine && mode != Mode::Check {
+        eprintln!("--json, --sarif and --github require --check");
         return 2.into();
+    }
+    if watch && !watching {
+        if machine || changes.is_some() {
+            eprintln!("--watch requires local paths and human-readable output");
+            return 2.into();
+        }
+        let watcher = commands::Watch {
+            inputs: files,
+            config: config.map(|c| c.path),
+            recursive,
+        };
+        return finish(watcher.run(|| {
+            let _ = run(true);
+        }));
+    }
+    if recursive {
+        files = match commands::charts(&files) {
+            Ok(roots) => roots,
+            Err(e) => return finish(Err(e)),
+        };
     }
     let mut jobs = Vec::new();
     let mut contexts = Vec::new();
@@ -342,6 +479,7 @@ fn main() -> ExitCode {
             None
         };
         let mut helpers = chartfmt::ChartHelpers::default();
+        let mut digest = Sha256::new();
         for file in paths {
             let path = Path::new(&file);
             let helper = dir && path.extension().is_some_and(|e| e == "tpl");
@@ -350,6 +488,16 @@ fn main() -> ExitCode {
                     .as_ref()
                     .is_none_or(|set| set.contains(path.strip_prefix(".").unwrap_or(path)));
             if !wanted && !helper {
+                continue;
+            }
+            if commands::markdown(path) {
+                if wanted {
+                    excluded += 1;
+                    rows.push(json!({"path":file,"status":"excluded","changed":false,"action":null,"line":null,"reason":null,"hint":"Markdown template"}));
+                    if verbose {
+                        eprintln!("{file}: Markdown template");
+                    }
+                }
                 continue;
             }
             let settings = if let Some(c) = config.as_ref() {
@@ -385,10 +533,13 @@ fn main() -> ExitCode {
             }
             // Helpers are read-only context when filtering YAML or Git paths.
             if helper && let Ok(src) = fs::read_to_string(path) {
+                if cache_enabled {
+                    digest.update(Sha256::digest(src.as_bytes()));
+                }
                 helpers.add(&src);
             }
             if !wanted
-                || (changes.is_some()
+                || ((changes.is_some() || recursive || mode == Mode::Write)
                     && !seen.insert(fs::canonicalize(path).unwrap_or_else(|_| path.to_owned())))
             {
                 continue;
@@ -400,14 +551,62 @@ fn main() -> ExitCode {
                 contexts.len(),
             ));
         }
-        contexts.push(helpers);
+        contexts.push(Context {
+            helpers,
+            digest: digest.finalize().into(),
+        });
     }
     let discovered = jobs.len() + excluded;
-    for (file, dir, settings, index) in jobs {
-        rows.push(
-            process(&file, mode, dir, &settings, &contexts[index])
-                .unwrap_or_else(|e| failure(&file, e)),
-        );
+    let mut cache = if cache_enabled {
+        match cache::Cache::open() {
+            Ok(c) => Some(c),
+            Err(e) => return finish(Err(e)),
+        }
+    } else {
+        None
+    };
+    let workers = workers
+        .unwrap_or_else(|| std::thread::available_parallelism().map_or(1, |n| n.get().min(8)))
+        .min(jobs.len().max(1));
+    let pool = if workers == 1 {
+        None
+    } else {
+        match rayon::ThreadPoolBuilder::new().num_threads(workers).build() {
+            Ok(p) => Some(p),
+            Err(e) => return finish(Err(io::Error::other(e))),
+        }
+    };
+    // Bound live source buffers and serialize all output and writes in input order.
+    for batch in jobs.chunks(workers * 2) {
+        let inspect = |i: usize| {
+            let (file, dir, settings, index) = &batch[i];
+            analyze(file, *dir, settings, &contexts[*index], cache.as_ref())
+        };
+        let results: Vec<_> = if let Some(pool) = &pool {
+            pool.install(|| (0..batch.len()).into_par_iter().map(inspect).collect())
+        } else {
+            (0..batch.len()).map(inspect).collect()
+        };
+        for ((file, dir, settings, _), analysis) in batch.iter().zip(results) {
+            let row = analysis.and_then(|a| {
+                if a.cached && verbose {
+                    eprintln!("{file}: cache hit");
+                }
+                if a.src == a.report.output
+                    && a.report.issue.is_none()
+                    && let (Some(cache), Some(key)) = (&mut cache, a.key)
+                {
+                    cache.remember(key);
+                }
+                process(file, mode, *dir, settings, a, color)
+            });
+            rows.push(row.unwrap_or_else(|e| failure(file, e)));
+        }
+    }
+    if let Some(cache) = cache
+        && let Err(e) = cache.save()
+    {
+        return finish(Err(e));
     }
     let mut totals = json!({"clean":0,"changed":0,"partial":0,"skipped":0,"failed":0});
     if excluded > 0 {
@@ -424,7 +623,7 @@ fn main() -> ExitCode {
         } else if mode == Mode::Check && status == "changed" {
             code = code.max(1)
         }
-        if !json_output || verbose {
+        if !machine || verbose {
             if let Some(reason) = row["reason"].as_str() {
                 let loc = row["line"]
                     .as_u64()
@@ -456,7 +655,16 @@ fn main() -> ExitCode {
     let processed = totals["clean"].as_u64().unwrap() + totals["changed"].as_u64().unwrap();
     totals["discovered"] = json!(discovered);
     totals["processed"] = json!(processed);
-    if json_output {
+    if github || sarif {
+        let printed = if github {
+            output::github(&rows)
+        } else {
+            output::sarif(&rows)
+        };
+        if printed.is_err() {
+            return 2.into();
+        }
+    } else if json_output {
         if writeln!(
             io::stdout(),
             "{}",
@@ -468,7 +676,7 @@ fn main() -> ExitCode {
         }
     } else if summary || verbose {
         if excluded > 0 {
-            eprintln!("{excluded} excluded by configuration");
+            eprintln!("{excluded} excluded by configuration or file type");
         }
         let count = |s: &str| totals[s].as_u64().unwrap();
         eprintln!(

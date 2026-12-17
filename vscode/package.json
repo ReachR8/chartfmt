@@ -1,0 +1,61 @@
+{
+  "name": "chartfmt",
+  "displayName": "chartfmt for Helm",
+  "description": "Format Helm chart templates and see inline diagnostics through the chartfmt language server.",
+  "version": "1.1.0",
+  "publisher": "ReachR8",
+  "license": "Apache-2.0",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/ReachR8/chartfmt.git",
+    "directory": "vscode"
+  },
+  "engines": {
+    "vscode": "^1.90.0"
+  },
+  "categories": [
+    "Formatters",
+    "Linters"
+  ],
+  "main": "./extension.js",
+  "activationEvents": [
+    "onLanguage:helm",
+    "onLanguage:yaml",
+    "onLanguage:helm-template",
+    "onLanguage:gotmpl",
+    "onLanguage:go-template",
+    "workspaceContains:**/Chart.yaml"
+  ],
+  "capabilities": {
+    "untrustedWorkspaces": {
+      "supported": false
+    },
+    "virtualWorkspaces": {
+      "supported": false
+    }
+  },
+  "contributes": {
+    "configuration": {
+      "title": "chartfmt",
+      "properties": {
+        "chartfmt.executablePath": {
+          "type": "string",
+          "default": "chartfmt",
+          "scope": "machine",
+          "description": "Absolute path to chartfmt 1.1 or newer, or chartfmt from PATH. Reload the window after changing this setting."
+        }
+      }
+    }
+  },
+  "scripts": {
+    "package": "vsce package --out chartfmt.vsix",
+    "test": "node test/run.js"
+  },
+  "dependencies": {
+    "vscode-languageclient": "^9.0.1"
+  },
+  "devDependencies": {
+    "@vscode/vsce": "^3.3.0",
+    "@vscode/test-electron": "^2.4.1"
+  }
+}
