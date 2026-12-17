@@ -46,6 +46,7 @@ Apply reviewed changes with `chartfmt ./my-chart --write`. If chartfmt can verif
 ## Guides
 
 - [Prebuilt binaries](https://github.com/ReachR8/chartfmt/releases) and [Windows setup](docs/windows.md)
+- [Adopt chartfmt incrementally](docs/adoption.md) with YAML-only checks, Git filters and exclusions
 - [CLI usage](docs/usage.md), [configuration](docs/usage.md#configuration) and [CI](docs/usage.md#ci-and-pre-commit)
 - [Editors](prettier-plugin/README.md)
 - [Why chartfmt skips Redis PodMonitor and partially formats MySQL Exporter](docs/safety.md)

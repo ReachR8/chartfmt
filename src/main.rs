@@ -1,4 +1,7 @@
+mod selection;
+use selection::{Changes, Settings};
 use std::{
+    collections::{HashMap, HashSet},
     env, fs,
     io::{self, Read, Write},
     path::Path,
@@ -7,8 +10,11 @@ use std::{
 use tempfile::NamedTempFile;
 
 const HELP: &str =
-    "Usage: chartfmt [--check | --write | --diff] [--config PATH] [--verbose] [--json] [FILE_OR_CHART ...]
+    "Usage: chartfmt [--check | --write | --diff] [--yaml-only] [--changed | --changed-since REF] [--config PATH] [--verbose] [--json] [FILE_OR_CHART ...]
 Preview one chart, file or stdin (default or -). Incomplete previews warn on stderr and exit 0. Use --check for CI.
+--yaml-only      Select .yaml and .yml templates only
+--changed        Select working-tree changes against HEAD and untracked files
+--changed-since REF  Select changes from the merge base of REF and HEAD
 --config PATH  Override .chartfmt.toml discovery with a TOML or JSON file\n--diff     Show unified changes without writing
 --json     Machine-readable report (implies --check)
 --verbose  Explain file decisions on stderr
@@ -81,6 +87,7 @@ fn process(
     mode: Mode,
     directory: bool,
     config: &chartfmt::Config,
+    helpers: &chartfmt::ChartHelpers,
 ) -> io::Result<Value> {
     let mut src = String::new();
     if name == "-" {
@@ -96,7 +103,7 @@ fn process(
     {
         chartfmt::analyze_chart_helper(&src, config)
     } else {
-        chartfmt::analyze_with(&src, config)
+        helpers.analyze(&src, config)
     };
     let output = &report.output;
     let changed = *output != src;
@@ -148,17 +155,7 @@ fn process(
 fn failure(file: &str, err: io::Error) -> Value {
     json!({"path":file,"status":"failed","changed":false,"action":null,"line":null,"reason":err.to_string(),"hint":null})
 }
-fn load_config(path: &Path) -> Result<chartfmt::Config, String> {
-    let src = fs::read_to_string(path).map_err(|e| e.to_string())?;
-    if path.extension().is_some_and(|e| e == "toml") {
-        let value: serde_json::Value = toml::from_str(&src).map_err(|e| e.to_string())?;
-        chartfmt::Config::parse(&value.to_string())
-    } else {
-        chartfmt::Config::parse(&src)
-    }
-}
-
-fn discover_config(file: &str) -> Result<chartfmt::Config, String> {
+fn discover_config(file: &str) -> Result<Option<Settings>, String> {
     let cwd = env::current_dir().map_err(|e| e.to_string())?;
     let input = cwd.join(file);
     let start = if file == "-" {
@@ -169,14 +166,20 @@ fn discover_config(file: &str) -> Result<chartfmt::Config, String> {
     for dir in start.ancestors() {
         let path = dir.join(".chartfmt.toml");
         match fs::symlink_metadata(&path) {
-            Ok(_) => return load_config(&path).map_err(|e| format!("{}: {e}", path.display())),
+            Ok(_) => {
+                return Settings::load(&path)
+                    .map(Some)
+                    .map_err(|e| format!("{}: {e}", path.display()));
+            }
             Err(e) if e.kind() == io::ErrorKind::NotFound => {}
             Err(e) => return Err(format!("{}: {e}", path.display())),
         }
     }
-    Ok(chartfmt::Config::default())
+    Ok(None)
 }
 fn main() -> ExitCode {
+    let mut yaml_only = false;
+    let mut changes = None;
     let mut verbose = false;
     let mut json_output = false;
     let mut mode = Mode::Preview;
@@ -198,13 +201,23 @@ fn main() -> ExitCode {
                     eprintln!("--config needs a path");
                     return 2.into();
                 };
-                match load_config(Path::new(&path)) {
+                match Settings::load(Path::new(&path)) {
                     Ok(c) => config = Some(c),
                     Err(e) => {
                         eprintln!("{path}: {e}");
                         return 2.into();
                     }
                 }
+            }
+            "--yaml-only" => yaml_only = true,
+            "--changed" if changes.is_none() => changes = Some(Changes::WorkingTree),
+            "--changed-since" if changes.is_none() => {
+                let Some(reference) = args.next().filter(|r| !r.is_empty() && !r.starts_with('-'))
+                else {
+                    eprintln!("--changed-since needs a Git reference");
+                    return 2.into();
+                };
+                changes = Some(Changes::Since(reference));
             }
             "--verbose" => verbose = true,
             "--json" => json_output = true,
@@ -227,7 +240,18 @@ fn main() -> ExitCode {
         mode = Mode::Check;
     }
     if files.is_empty() {
-        files.push("-".into())
+        files.push(
+            if changes.is_some() || yaml_only {
+                "."
+            } else {
+                "-"
+            }
+            .into(),
+        )
+    }
+    if (changes.is_some() || yaml_only) && files.iter().any(|s| s == "-") {
+        eprintln!("File selection requires paths, not stdin");
+        return 2.into();
     }
     if (mode == Mode::Preview && files.len() != 1)
         || (files.iter().any(|s| s == "-") && (mode == Mode::Write || files.len() != 1))
@@ -243,6 +267,11 @@ fn main() -> ExitCode {
         return 2.into();
     }
     let mut jobs = Vec::new();
+    let mut contexts = Vec::new();
+    let mut seen = HashSet::new();
+    let mut settings_cache = HashMap::new();
+    let mut changes_cache = HashMap::new();
+    let mut excluded = 0;
     let mut rows = vec![];
     let mut summary = false;
     for input in files {
@@ -285,27 +314,105 @@ fn main() -> ExitCode {
             }
             paths.sort()
         } else {
-            paths.push(input)
+            if yaml_only && !selection::yaml(path) {
+                eprintln!("--yaml-only requires a YAML file or chart: {input}");
+                return 2.into();
+            }
+            paths.push(input.clone())
         }
+        let root = if dir {
+            path
+        } else {
+            path.parent()
+                .filter(|p| !p.as_os_str().is_empty())
+                .unwrap_or(Path::new("."))
+        };
+        let selected = if let Some(changes) = &changes {
+            let entry = changes_cache
+                .entry(root.to_owned())
+                .or_insert_with(|| changes.paths(root));
+            match entry {
+                Ok(set) => Some(set),
+                Err(err) => {
+                    rows.push(failure(&input, io::Error::other(err.to_string())));
+                    continue;
+                }
+            }
+        } else {
+            None
+        };
+        let mut helpers = chartfmt::ChartHelpers::default();
         for file in paths {
-            let settings = match config {
-                Some(c) => c,
-                None => match discover_config(&file) {
-                    Ok(c) => c,
+            let path = Path::new(&file);
+            let helper = dir && path.extension().is_some_and(|e| e == "tpl");
+            let wanted = (!yaml_only || selection::yaml(path))
+                && selected
+                    .as_ref()
+                    .is_none_or(|set| set.contains(path.strip_prefix(".").unwrap_or(path)));
+            if !wanted && !helper {
+                continue;
+            }
+            let settings = if let Some(c) = config.as_ref() {
+                Some(c)
+            } else {
+                let parent = path.parent().unwrap_or(Path::new("")).to_owned();
+                match settings_cache
+                    .entry(parent)
+                    .or_insert_with(|| discover_config(&file))
+                {
+                    Ok(settings) => settings.as_ref(),
                     Err(e) => {
                         eprintln!("{e}");
                         return 2.into();
                     }
-                },
+                }
             };
-            jobs.push((file, dir, settings));
+            if let Some(c) = settings {
+                match c.excluded(path) {
+                    Ok(true) => {
+                        if wanted {
+                            excluded += 1;
+                            rows.push(json!({"path":file,"status":"excluded","changed":false,"action":null,"line":null,"reason":null,"hint":null}));
+                        }
+                        continue;
+                    }
+                    Err(e) => {
+                        rows.push(failure(&file, e));
+                        continue;
+                    }
+                    _ => {}
+                }
+            }
+            // Helpers are read-only context when filtering YAML or Git paths.
+            if helper && let Ok(src) = fs::read_to_string(path) {
+                helpers.add(&src);
+            }
+            if !wanted
+                || (changes.is_some()
+                    && !seen.insert(fs::canonicalize(path).unwrap_or_else(|_| path.to_owned())))
+            {
+                continue;
+            }
+            jobs.push((
+                file,
+                dir,
+                settings.map(|c| c.format).unwrap_or_default(),
+                contexts.len(),
+            ));
         }
+        contexts.push(helpers);
     }
-    let discovered = jobs.len();
-    for (file, dir, settings) in jobs {
-        rows.push(process(&file, mode, dir, &settings).unwrap_or_else(|e| failure(&file, e)));
+    let discovered = jobs.len() + excluded;
+    for (file, dir, settings, index) in jobs {
+        rows.push(
+            process(&file, mode, dir, &settings, &contexts[index])
+                .unwrap_or_else(|e| failure(&file, e)),
+        );
     }
     let mut totals = json!({"clean":0,"changed":0,"partial":0,"skipped":0,"failed":0});
+    if excluded > 0 {
+        totals["excluded"] = json!(0);
+    }
     let mut code = 0;
     for row in &rows {
         let status = row["status"].as_str().unwrap();
@@ -360,6 +467,9 @@ fn main() -> ExitCode {
             return 2.into();
         }
     } else if summary || verbose {
+        if excluded > 0 {
+            eprintln!("{excluded} excluded by configuration");
+        }
         let count = |s: &str| totals[s].as_u64().unwrap();
         eprintln!(
             "{discovered} discovered, {processed} fully processed, {} skipped, {} clean, {} changed, {} partial, {} failed",

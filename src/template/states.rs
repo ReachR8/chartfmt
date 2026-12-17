@@ -88,7 +88,31 @@ impl State {
     }
 }
 
-pub(super) fn check(lines: &[(Line, &str)]) -> Result<Vec<String>> {
+// An outer loop producing only a nested list loop may have local
+// assignments first. The inner loop still has to pass the usual shape check.
+fn nested_range(lines: &[(Line, &str)]) -> bool {
+    let mut depth = 0;
+    let mut nested = false;
+    for (kind, s) in lines {
+        match kind {
+            Line::End if depth == 0 => return nested,
+            Line::Comment => {}
+            Line::Yaml if s.trim().is_empty() => {}
+            Line::If if !nested => depth += 1,
+            Line::End => depth -= 1,
+            Line::Range if depth == 0 && !nested => {
+                depth = 1;
+                nested = true;
+            }
+            Line::Range | Line::If if nested && depth > 0 => depth += 1,
+            _ if nested && depth > 0 => {}
+            _ => return false,
+        }
+    }
+    false
+}
+
+pub(super) fn check<'a>(lines: &[(Line, &'a str)], at: &mut &'a str) -> Result<Vec<String>> {
     let mut current = States::from([State::default()]);
     let mut frames = Vec::new();
     let mut budget = 100_000usize;
@@ -96,6 +120,7 @@ pub(super) fn check(lines: &[(Line, &str)]) -> Result<Vec<String>> {
     let mut i = 0;
     while i < lines.len() {
         let (k, s) = lines[i];
+        *at = s;
         i += 1;
         budget = budget.checked_sub(current.len() + 1).ok_or("budget")?;
         if current.len() > 2048 || frames.len() > 128 {
@@ -105,7 +130,7 @@ pub(super) fn check(lines: &[(Line, &str)]) -> Result<Vec<String>> {
         match k {
             Line::If | Line::Range => {
                 let range = matches!(k, Line::Range);
-                if range {
+                if range && !nested_range(&lines[i..]) {
                     let entry = lines[i..]
                         .iter()
                         .find(|(k, s)| {
@@ -134,10 +159,23 @@ pub(super) fn check(lines: &[(Line, &str)]) -> Result<Vec<String>> {
                 continue;
             }
             Line::Else => {
-                let (saved, range, _, seen, _) = frames.last_mut().ok_or("else")?;
-                if *seen || *range {
+                let (_, range, start, seen, repeated) = frames.last().ok_or("else")?;
+                if *seen {
                     return Err("else");
                 }
+                if *range && !*repeated {
+                    // Save the one-item result and replay the body from that
+                    // state. Only the entry states can reach the empty arm.
+                    i = *start;
+                    frames.push((current.clone(), true, i, false, true));
+                    continue;
+                }
+                if *range {
+                    let (once, ..) = frames.pop().ok_or("else")?;
+                    current.extend(once);
+                }
+                let (saved, range, _, seen, _) = frames.last_mut().ok_or("else")?;
+                *range = false;
                 *seen = true;
                 std::mem::swap(saved, &mut current);
                 continue;
@@ -164,11 +202,12 @@ pub(super) fn check(lines: &[(Line, &str)]) -> Result<Vec<String>> {
                 {
                     return Err("duplicate optional entry");
                 }
+                let body = s.trim_start();
+                let block_value = body
+                    .strip_prefix("- ")
+                    .or_else(|| crate::mapping(body).map(|(_, v)| v));
                 if matches!(k, Line::Yaml)
-                    && matches!(
-                        s.trim_start(),
-                        "- |" | "- |-" | "- |+" | "- >" | "- >-" | "- >+"
-                    )
+                    && matches!(block_value, Some("|" | "|-" | "|+" | ">" | ">-" | ">+"))
                 {
                     let col = s.len() - s.trim_start().len();
                     let mut block = String::from(s);
@@ -181,7 +220,8 @@ pub(super) fn check(lines: &[(Line, &str)]) -> Result<Vec<String>> {
                         i += 1;
                     }
                     crate::validate(&block)?;
-                    choices.push(format!("{}- chartfmt_scalar", &s[..col]));
+                    let header = &s[..s.len() - block_value.unwrap().len()];
+                    choices.push(format!("{header}chartfmt_scalar"));
                 } else if s.trim_start().starts_with("- {{ toYaml ")
                     && s.contains("| nindent ")
                     && s.ends_with("| trim }}")
@@ -247,6 +287,9 @@ pub(super) fn check(lines: &[(Line, &str)]) -> Result<Vec<String>> {
                     state.accept(line)?
                 }
                 next.insert(state);
+                if next.len() > 2048 {
+                    return Err("budget");
+                }
             }
         }
         current = next;

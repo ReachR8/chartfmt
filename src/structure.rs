@@ -1,7 +1,10 @@
 use crate::scan::Action;
+/// The first construct that prevented full verification.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Diagnostic {
+    /// One-based source line, or the start of an ambiguous construct.
     pub line: usize,
+    /// Human-readable explanation. Wording may change between releases.
     pub reason: &'static str,
 }
 

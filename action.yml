@@ -7,9 +7,15 @@ inputs:
   path:
     description: Chart directory or file to check
     default: '.'
+  yaml-only:
+    description: Check only .yaml and .yml templates
+    default: 'false'
+  changed-since:
+    description: Compare the working tree against the merge base with this Git reference
+    default: ''
   version:
     description: Release tag of the chartfmt binary
-    default: v0.16.4
+    default: v1.0.0
 runs:
   using: composite
   steps:
@@ -17,5 +23,7 @@ runs:
       env:
         CHARTFMT_VERSION: ${{ inputs.version }}
         CHARTFMT_PATH: ${{ inputs.path }}
+        CHARTFMT_YAML_ONLY: ${{ inputs.yaml-only }}
+        CHARTFMT_CHANGED_SINCE: ${{ inputs.changed-since }}
         GH_TOKEN: ${{ github.token }}
       run: bash "$GITHUB_ACTION_PATH/.github/scripts/check-release.sh"

@@ -1,3 +1,21 @@
+//! Format YAML and Helm templates without executing template code.
+//!
+//! Use [analyze] for a preview with diagnostics or [format()] when you require
+//! complete support. Keep the source if the analysis reports a skip. A partial
+//! report can still contain independently verified edits.
+//!
+//! ```
+//! let result = chartfmt::analyze("kind:    ConfigMap\n");
+//! assert!(result.issue.is_none());
+//! assert_eq!(result.output, "kind: ConfigMap\n");
+//! assert_eq!(chartfmt::format(&result.output).unwrap(), result.output);
+//! ```
+//!
+//! Always render representative values with Helm before deploying a chart.
+//! Template expressions are modeled structurally. Their runtime values are unknown.
+
+mod chart;
+pub use chart::ChartHelpers;
 mod helpers;
 mod report;
 pub use report::{Report, analyze, analyze_with};
@@ -103,14 +121,17 @@ fn scalar(s: &str) -> Result<()> {
     Ok(())
 }
 
+/// Format a complete input with default settings. Returns the reason on failure.
 pub fn format(src: &str) -> Result<String> {
     format_with(src, &Config::default())
 }
 
+/// Formatting settings for one input. The CLI handles path selection separately.
 #[derive(Clone, Copy, Debug)]
 pub struct Config {
     indent: usize,
     helper_indent: usize,
+    /// Whether the CLI may apply verified edits from a partial preview.
     pub partial_writes: bool,
 }
 impl Default for Config {
@@ -123,6 +144,8 @@ impl Default for Config {
     }
 }
 impl Config {
+    /// Read the formatting keys from JSON. Widths must be integers from 1 to 8.
+    /// Filesystem settings such as `exclude` belong to the CLI.
     pub fn parse(json: &str) -> std::result::Result<Self, String> {
         let value: serde_json::Value = serde_json::from_str(json).map_err(|e| e.to_string())?;
         let mut config = Self::default();
@@ -145,6 +168,7 @@ impl Config {
         Ok(config)
     }
 }
+/// Analyze a chart's underscore-prefixed helper file, preserving literal gaps.
 pub fn analyze_chart_helper(src: &str, config: &Config) -> Report {
     if !src.contains(['\t', '\0'])
         && !src.replace("\r\n", "").contains('\r')
@@ -172,6 +196,7 @@ pub fn analyze_chart_helper(src: &str, config: &Config) -> Report {
     analyze_with(src, config)
 }
 
+/// Format an entire source string, failing if any part cannot be verified.
 pub fn format_with(src: &str, config: &Config) -> Result<String> {
     if src.contains('\t') || src.replace("\r\n", "").contains('\r') {
         return Err("tabs or unsupported line endings");
@@ -213,7 +238,9 @@ pub fn format_with(src: &str, config: &Config) -> Result<String> {
         return multiline(src, &actions, config);
     }
     if !actions.is_empty()
-        && (src.contains(": |") || src.contains("- |") || src.contains(": ["))
+        && [": |", "- |", ": >", "- >", ": ["]
+            .iter()
+            .any(|s| src.contains(s))
         && let Some(result) = protected_regions(src, config)?
     {
         return Ok(result);
@@ -470,8 +497,13 @@ fn protected_regions(src: &str, config: &Config) -> Result<Option<String>> {
         let literal = if header.contains("{{") {
             matches!(template::classify(header), Ok(Line::BlockKey))
         } else {
-            matches!(header.trim_start(), "- |" | "- |-" | "- |+")
-                || matches!(mapping(header.trim_start()), Some((_, "|" | "|-" | "|+")))
+            matches!(
+                header.trim_start(),
+                "- |" | "- |-" | "- |+" | "- >" | "- >-" | "- >+"
+            ) || matches!(
+                mapping(header.trim_start()),
+                Some((_, "|" | "|-" | "|+" | ">" | ">-" | ">+"))
+            )
         };
         if !literal {
             continue;
@@ -571,6 +603,8 @@ fn simple_spacing_only(src: &str, out: &str) -> Result<bool> {
     if src.lines().count() != out.lines().count() {
         return Ok(false);
     }
+    // Identical indentation, key and single-token value imply the same
+    // transition for every incoming YAML stack. Check both streams in full.
     let mut lines = src.lines();
     let header = matches!((lines.next().and_then(mapping), lines.next().and_then(mapping)),
         (Some(("apiVersion",v)), Some(("kind",k))) if [v,k].iter().all(|s|!s.is_empty() && s.bytes().all(|c|c.is_ascii_alphanumeric() || b"._/-".contains(&c))));
@@ -583,12 +617,14 @@ fn simple_spacing_only(src: &str, out: &str) -> Result<bool> {
         let Some((key, value)) = mapping(entry) else {
             return Ok(false);
         };
-        let in_header = header && index < 2;
-        if (content == entry && !in_header && !matches!(value, "true" | "false"))
+        if (content == before
+            && content == entry
+            && !(header && index < 2)
+            && !matches!(value, "true" | "false"))
             || value.is_empty()
-            || !value.bytes().all(|c| {
-                c.is_ascii_alphanumeric() || b"._-".contains(&c) || (in_header && c == b'/')
-            })
+            || !value
+                .bytes()
+                .all(|c| c.is_ascii_alphanumeric() || b"._/-".contains(&c))
             || !key
                 .bytes()
                 .all(|c| c.is_ascii_alphanumeric() || b"._-".contains(&c))

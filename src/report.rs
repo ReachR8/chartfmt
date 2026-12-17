@@ -1,9 +1,13 @@
 use crate::{Config, Diagnostic, format_with, mapping, scan, structure, template};
 
+/// Formatting preview and the first unresolved diagnostic, if any.
 #[derive(Debug)]
 pub struct Report {
+    /// Proposed text. A skipped input is returned unchanged.
     pub output: String,
+    /// Present for partial and skipped results.
     pub issue: Option<Diagnostic>,
+    /// True when no region could be verified.
     pub skipped: bool,
 }
 fn skipped(src: &str, line: usize, reason: &'static str) -> Report {
@@ -15,10 +19,14 @@ fn skipped(src: &str, line: usize, reason: &'static str) -> Report {
 }
 
 impl Diagnostic {
+    /// Suggested next step for this diagnostic.
     pub fn hint(&self) -> &'static str {
         match self.reason {
             "too many reachable branches" => {
-                "The 2,048-path limit was exceeded. Review independent conditionals or split independent resources into separate files."
+                "More than 2,048 combinations are possible. Bounded validation could not verify every branch. Check collection boundaries around conditionals and ranges."
+            }
+            "inline toYaml can emit a multiline collection" => {
+                "Render with a nonempty list or map. If the value spans lines, move it below the key using nindent with the appropriate child indentation."
             }
             "right trim can join YAML lines" => {
                 "Check helm template with the block enabled. If a newline is required, try replacing -}} with }} and render again."
@@ -45,9 +53,11 @@ impl Diagnostic {
     }
 }
 
+/// Analyze a standalone input using default settings.
 pub fn analyze(src: &str) -> Report {
     analyze_with(src, &Config::default())
 }
+/// Analyze a standalone input using explicit settings, without writing files.
 pub fn analyze_with(src: &str, config: &Config) -> Report {
     if src.contains("{{")
         && src.lines().any(|line| line == "---")
@@ -258,7 +268,9 @@ fn locate(src: &str, actions: &[scan::Action], reason: &str) -> Option<usize> {
             .map(|a| a.line);
     }
     let flat = crate::flatten(src, actions).ok()?;
-    let n = if reason == "right trim can join YAML lines" {
+    let n = if reason == "too many reachable branches" {
+        template::branch_location(&flat)?
+    } else if reason == "right trim can join YAML lines" {
         crate::trim_issue(&flat).ok()??
     } else {
         flat.lines()
@@ -276,13 +288,16 @@ fn locate(src: &str, actions: &[scan::Action], reason: &str) -> Option<usize> {
 }
 
 impl Diagnostic {
+    /// Return bounded template context for a diagnostic, masking quoted arguments.
     pub fn action(&self, src: &str) -> Option<String> {
         if self.reason == "unmatched comment terminator outside helper definitions" {
             return Some("*/}}".into());
         }
         if !matches!(
             self.reason,
-            "right trim can join YAML lines"
+            "too many reachable branches"
+                | "inline toYaml can emit a multiline collection"
+                | "right trim can join YAML lines"
                 | "unsupported Helm action or whitespace trim"
                 | "unsupported helper pipeline or indentation"
                 | "multiple template actions on a line"

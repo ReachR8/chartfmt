@@ -32,6 +32,10 @@ jobs:
           bash .github/scripts/check-version.sh
           rustup target add "${{ matrix.target }}"
           cargo build --locked --release --bin chartfmt --target "${{ matrix.target }}"
+          if [[ "$GITHUB_REF_TYPE" == tag && "${{ matrix.target }}" == "$(rustc -Vv | awk '/^host:/ {print $2}')" ]]; then
+            actual=$("target/${{ matrix.target }}/release/chartfmt${{ matrix.suffix }}" --version | tr -d '\r')
+            [[ "$actual" == "chartfmt ${GITHUB_REF_NAME#v}" ]]
+          fi
           mkdir dist
           cp "target/${{ matrix.target }}/release/chartfmt${{ matrix.suffix }}" "dist/${{ matrix.asset }}"
       - uses: actions/upload-artifact@v4

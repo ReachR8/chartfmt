@@ -133,7 +133,17 @@ fn actual_templates() {
         }
         count += 1;
     }
-    assert!(full * 10 >= data.len() * 9, "only {full} fully checked");
+    let original: Vec<_> = data
+        .iter()
+        .filter(|r| r["baseline"] == true && r["group"] == "template")
+        .collect();
+    assert_eq!(original.len(), 54);
+    assert!(
+        original
+            .iter()
+            .all(|r| matches!(r["status"].as_str(), Some("clean" | "changed")))
+    );
+    assert!(full >= 675, "only {full} fully checked");
     assert!(
         count >= 13,
         "expected at least thirteen changed templates, got {count}"
@@ -209,4 +219,47 @@ fn upstream_helpers() {
         tested += helpers.len();
     }
     assert!(tested >= 16);
+}
+
+#[test]
+#[ignore = "requires pinned bench cache and Helm"]
+fn alertmanager_conditional_affinity() {
+    let base = Path::new("target/bench/charts/charts/alertmanager");
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    fs::create_dir(root.join("templates")).unwrap();
+    for file in ["Chart.yaml", "values.yaml"] {
+        fs::copy(base.join(file), root.join(file)).unwrap();
+    }
+    for entry in fs::read_dir(base.join("templates")).unwrap() {
+        let path = entry.unwrap().path();
+        if path.is_file() {
+            fs::copy(
+                &path,
+                root.join("templates").join(path.file_name().unwrap()),
+            )
+            .unwrap();
+        }
+    }
+    let file = root.join("templates/statefulset.yaml");
+    let original = fs::read_to_string(&file).unwrap();
+    assert_eq!(chartfmt::format(&original).unwrap(), original);
+    let messy = original.replacen("weight: 100", "weight:    100", 1);
+    assert_ne!(original, messy);
+    assert_eq!(chartfmt::format(&messy).unwrap(), original);
+    for values in [
+        "podAntiAffinity=null,affinity=null",
+        "podAntiAffinity=soft,configmapReload.enabled=true,configmapReload.extraArgs.probe[0]=one,configmapReload.extraArgs.probe[1]=two",
+        "podAntiAffinity=hard,affinity.nodeAffinity.test=true",
+    ] {
+        fs::write(&file, &messy).unwrap();
+        let before = manifests(root, values);
+        assert!(
+            before
+                .iter()
+                .any(|d| d["kind"].as_str() == Some("StatefulSet"))
+        );
+        fs::write(&file, &original).unwrap();
+        assert_eq!(before, manifests(root, values));
+    }
 }

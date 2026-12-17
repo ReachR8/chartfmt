@@ -30,7 +30,7 @@ you also have unrelated templates directories.
 ```
 
 Preview one file with `npx prettier my-chart/templates/deployment.yaml`.
-Use whole-file formatting. Prettier normalizes mixed line endings and may
+Use `.prettierignore` to exclude generated templates in the editor. The CLI’s `exclude` patterns need file paths and do not apply to stdin. Use whole-file formatting. Prettier normalizes mixed line endings and may
 handle empty inputs itself. The plugin runs one chartfmt process per document
 from the file's directory so nested .chartfmt.toml settings work. The plugin
 does not register any extensions globally.

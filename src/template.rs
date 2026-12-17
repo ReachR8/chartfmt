@@ -43,23 +43,23 @@ fn helper_name(name: &str) -> bool {
 
 fn expression(s: &str) -> bool {
     let mut depth = 0;
-    let mut quoted = false;
+    let mut quoted = None;
     let mut escaped = false;
     let mut tokens = String::new();
     for c in s.chars() {
-        if quoted {
+        if let Some(q) = quoted {
             if escaped {
                 escaped = false
-            } else if c == '\\' {
+            } else if q != '`' && c == '\\' {
                 escaped = true
-            } else if c == '"' {
-                quoted = false
+            } else if c == q {
+                quoted = None
             }
             continue;
         }
         match c {
-            '"' => {
-                quoted = true;
+            '"' | '`' => {
+                quoted = Some(c);
                 tokens.push_str(" true ")
             }
             '(' => {
@@ -77,7 +77,7 @@ fn expression(s: &str) -> bool {
             _ => tokens.push(c),
         }
     }
-    if quoted || depth != 0 || tokens.trim().is_empty() {
+    if quoted.is_some() || depth != 0 || tokens.trim().is_empty() {
         return false;
     }
     tokens.split('|').all(|part| {
@@ -183,6 +183,7 @@ fn expression(s: &str) -> bool {
                     | "toRawJson"
                     | "print"
                     | "sha256sum"
+                    | "htpasswd"
                     | "toYaml"
                     | "fromYaml"
                     | "fromYamlArray"
@@ -214,6 +215,13 @@ fn binding(s: &str) -> bool {
 }
 
 fn scalar_action(s: &str) -> bool {
+    if let Some(arg) = s
+        .strip_prefix("template ")
+        .and_then(|v| v.strip_suffix('.'))
+        && helper_name(arg.trim_end())
+    {
+        return true;
+    }
     if (s.starts_with("include ")
         && (s.contains("(list ")
             || s.contains("(dict ")
@@ -513,6 +521,14 @@ pub fn classify(line: &str) -> Result<Line, &'static str> {
     {
         return Ok(Line::Dynamic);
     }
+    if let [a] = actions.as_slice()
+        && !a.left
+        && !a.right
+        && crate::mapping(content).is_some_and(|(_, value)| value == a.text)
+        && a.body().strip_prefix("toYaml ").is_some_and(field)
+    {
+        return Err("inline toYaml can emit a multiline collection");
+    }
     if let Some((_, value)) = crate::mapping(content)
         && value.contains("{{")
         && !content[..content.len() - value.len()].contains("{{")
@@ -578,6 +594,17 @@ pub fn classify(line: &str) -> Result<Line, &'static str> {
             return Ok(Line::Comment);
         }
         if let Some(rest) = action.strip_prefix("tpl (toYaml ")
+            && !actions[0].left
+            && !actions[0].right
+            && prefix.is_empty()
+            && let Some((path, tail)) = rest.split_once(" | indent ")
+            && field(path)
+            && let Some((width, "." | "$")) = tail.split_once(") ")
+            && let Ok(n @ 1..=128) = width.parse()
+        {
+            return Ok(Line::Helper(n));
+        }
+        if let Some(rest) = action.strip_prefix("tpl (toYaml ")
             && let Some((path, tail)) = rest.split_once("| nindent ")
             && expression(path)
             && let Some((width, scope)) = tail.split_once(") ")
@@ -636,7 +663,7 @@ pub fn classify(line: &str) -> Result<Line, &'static str> {
         }
         if !actions[0].left
             && !actions[0].right
-            && matches!(words.as_slice(),["include", name, "." | "$"] if helper_name(name))
+            && matches!(words.as_slice(),["include" | "template", name, "." | "$"] if helper_name(name))
             && prefix.len() <= 128
         {
             return Ok(Line::Helper(prefix.len()));
@@ -692,6 +719,20 @@ fn projection(kind: Line, s: &str) -> Result<String, &'static str> {
 fn append_projection(kind: Line, s: &str, out: &mut String) -> Result<(), &'static str> {
     match kind {
         Line::Dynamic => {
+            // A trimmed, indented mapping can start a list item and have sibling keys.
+            let text = s.trim_start();
+            let col = s.len() - text.len();
+            if let Some(width) = text
+                .strip_prefix("- {{ . | toYaml | indent ")
+                .and_then(|rest| rest.strip_suffix(" | trim }}"))
+            {
+                if col > 126 || width.parse::<usize>() != Ok(col + 2) {
+                    return Err("list item indentation mismatch");
+                }
+                out.push_str(&s[..col]);
+                out.push_str("- chartfmt_item: value\n");
+                return Ok(());
+            }
             if let Some((prefix, tail)) = s.split_once("{{")
                 && let Some((_, width)) = tail.split_once("| nindent ")
                 && let Some(n) = width
@@ -756,8 +797,93 @@ fn fold_equivalent(lines: &mut Vec<(Line, &str)>) -> Result<(), &'static str> {
     Ok(())
 }
 
+// A parent guarded by "if or X Y" cannot be absent when an adjacent
+// "with X" or 'if eq Y "nonempty"' child is present. For validation only,
+// move the parent's end past those children. Never cross an unconditional
+// else or an unrelated guard. The input text and action order stay intact.
+fn group_guarded_children(lines: &mut [(Line, &str)]) {
+    fn words(s: &str) -> Vec<&str> {
+        s.trim()
+            .strip_prefix("{{- ")
+            .and_then(|s| s.strip_suffix("}}"))
+            .unwrap_or_default()
+            .split_ascii_whitespace()
+            .collect()
+    }
+    for i in 0..lines.len().saturating_sub(3) {
+        let [(Line::If, open), (Line::Yaml, key), (Line::End, _), ..] = &lines[i..] else {
+            continue;
+        };
+        if !matches!(crate::mapping(key.trim_start()), Some((_, ""))) {
+            continue;
+        }
+        let guard = words(open);
+        let ["if", "or", fields @ ..] = guard.as_slice() else {
+            continue;
+        };
+        if fields.len() < 2 || !fields.iter().all(|f| field(f)) {
+            continue;
+        }
+        let implies_parent = |s: &str| match words(s).as_slice() {
+            ["with" | "if", name] => fields.contains(name),
+            ["if", "eq", name, value] | ["else", "if", "eq", name, value] => {
+                fields.contains(name) && helper_name(value)
+            }
+            _ => false,
+        };
+        let mut end = i + 3;
+        while let Some(&(Line::If, child)) = lines.get(end) {
+            if !implies_parent(child) {
+                break;
+            }
+            let mut depth = 0;
+            let mut pos = end;
+            // Bound lookahead independently of the input size.
+            while pos < lines.len() && pos - i < 256 {
+                let (kind, raw) = lines[pos];
+                match kind {
+                    Line::If | Line::Range => depth += 1,
+                    Line::Else if !implies_parent(raw) => break,
+                    Line::End => depth -= 1,
+                    _ => {}
+                }
+                pos += 1;
+                if depth == 0 {
+                    break;
+                }
+            }
+            if depth != 0 || pos == end {
+                break;
+            }
+            end = pos;
+        }
+        if end > i + 3 {
+            lines[i + 2..end].rotate_left(1);
+        }
+    }
+}
+
 mod states;
 pub fn variants(src: &str, unchanged: bool) -> Result<Vec<String>, &'static str> {
+    variants_at(src, unchanged, &mut "")
+}
+
+// Track the actual line that failed structural validation, even after folding
+// equivalent branches. The borrowed slice still points into the original input.
+pub(super) fn branch_location(src: &str) -> Option<usize> {
+    let mut at = "";
+    variants_at(src, true, &mut at).err()?;
+    if at.is_empty() {
+        return None;
+    }
+    let offset = (at.as_ptr() as usize).checked_sub(src.as_ptr() as usize)?;
+    Some(src.get(..offset)?.bytes().filter(|&b| b == b'\n').count() + 1)
+}
+fn variants_at<'a>(
+    src: &'a str,
+    unchanged: bool,
+    at: &mut &'a str,
+) -> Result<Vec<String>, &'static str> {
     let mut lines = Vec::new();
     let mut chain = Vec::new();
     let mut bindings = Vec::new();
@@ -895,10 +1021,11 @@ pub fn variants(src: &str, unchanged: bool) -> Result<Vec<String>, &'static str>
     }
     fold_equivalent(&mut lines)?;
     if preflight(&lines) == Err("too many reachable branches") {
+        group_guarded_children(&mut lines);
         group_siblings(&mut lines)?;
     }
     if unchanged && preflight(&lines) == Err("too many reachable branches") {
-        return states::check(&lines).map_err(|_| "too many reachable branches");
+        return states::check(&lines, at).map_err(|_| "too many reachable branches");
     }
     preflight(&lines)?;
     let mut results = Vec::new();
@@ -909,7 +1036,7 @@ pub fn variants(src: &str, unchanged: bool) -> Result<Vec<String>, &'static str>
     loop {
         if count >= 2048 {
             if unchanged {
-                return states::check(&lines).map_err(|_| "too many reachable branches");
+                return states::check(&lines, at).map_err(|_| "too many reachable branches");
             }
             return Err("too many reachable branches");
         }
@@ -936,44 +1063,21 @@ pub fn variants(src: &str, unchanged: bool) -> Result<Vec<String>, &'static str>
                 }
                 Line::Else => {
                     let (parent, seen, start) = stack.last_mut().ok_or("unexpected else")?;
-                    if start.is_some() {
-                        return Err("range else");
-                    }
                     if *seen {
                         return Err("duplicate else");
+                    }
+                    if let Some(begin) = start.take()
+                        && active
+                    {
+                        finish_range(&mut out, begin, repeat, budget)?;
                     }
                     *seen = true;
                     active = *parent && !active;
                 }
                 Line::End => {
                     let (parent, _, start) = stack.pop().ok_or("unexpected end")?;
-                    if active && let Some(start) = start {
-                        let body = out[start..].trim_start();
-                        if !body.is_empty()
-                            && !body.starts_with("---\n")
-                            && !(body.starts_with("apiVersion: ")
-                                && body.ends_with("\n---\n")
-                                && (out[..start].trim().is_empty()
-                                    || out[..start].trim_end().lines().next_back() == Some("---")))
-                            && !body.starts_with("- ")
-                            && !body.starts_with("-\n")
-                            && !body.starts_with("chartfmt_dynamic_key: ")
-                            && !body.starts_with("chartfmt_dynamic_key:\n")
-                        {
-                            return Err("range must generate list items or dynamic keys");
-                        }
-                        if repeat {
-                            if out.len().saturating_add(out.len() - start) > budget {
-                                return Err("large template expansion");
-                            }
-                            if body.starts_with("chartfmt_dynamic_key:") {
-                                let repeated = out[start..]
-                                    .replace("chartfmt_dynamic_key:", "chartfmt_second_key:");
-                                out.push_str(&repeated);
-                            } else {
-                                out.extend_from_within(start..);
-                            }
-                        }
+                    if active && let Some(begin) = start {
+                        finish_range(&mut out, begin, repeat, budget)?;
                     }
                     active = parent;
                 }
@@ -1080,6 +1184,40 @@ pub fn variants(src: &str, unchanged: bool) -> Result<Vec<String>, &'static str>
         choices[i] = true;
     }
     Ok(results)
+}
+
+fn finish_range(
+    out: &mut String,
+    start: usize,
+    repeat: bool,
+    budget: usize,
+) -> Result<(), &'static str> {
+    let body = out[start..].trim_start();
+    if !body.is_empty()
+        && !body.starts_with("---\n")
+        && !(body.starts_with("apiVersion: ")
+            && body.ends_with("\n---\n")
+            && (out[..start].trim().is_empty()
+                || out[..start].trim_end().lines().next_back() == Some("---")))
+        && !body.starts_with("- ")
+        && !body.starts_with("-\n")
+        && !body.starts_with("chartfmt_dynamic_key: ")
+        && !body.starts_with("chartfmt_dynamic_key:\n")
+    {
+        return Err("range must generate list items or dynamic keys");
+    }
+    if repeat {
+        if out.len().saturating_add(out.len() - start) > budget {
+            return Err("large template expansion");
+        }
+        if body.starts_with("chartfmt_dynamic_key:") {
+            let repeated = out[start..].replace("chartfmt_dynamic_key:", "chartfmt_second_key:");
+            out.push_str(&repeated);
+        } else {
+            out.extend_from_within(start..);
+        }
+    }
+    Ok(())
 }
 
 fn inline(line: &str, mut mask: usize) -> Result<String, &'static str> {

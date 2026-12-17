@@ -19,4 +19,13 @@ trap 'rm -f "$tmp/$asset" "$tmp/SHA256SUMS"; rmdir "$tmp"' EXIT
   [[ $expected == "$actual" ]] || { echo "Checksum mismatch for $asset" >&2; exit 2; }
   chmod +x "$asset"
 )
-"$tmp/$asset" --check -- "$CHARTFMT_PATH"
+args=(--check)
+case "${CHARTFMT_YAML_ONLY:-false}" in
+  true) args+=(--yaml-only) ;;
+  false) ;;
+  *) echo "yaml-only must be true or false" >&2; exit 2 ;;
+esac
+if [[ -n "${CHARTFMT_CHANGED_SINCE:-}" ]]; then
+  args+=(--changed-since "$CHARTFMT_CHANGED_SINCE")
+fi
+"$tmp/$asset" "${args[@]}" -- "$CHARTFMT_PATH"

@@ -1,5 +1,14 @@
 # Changelog
 
+## 1.0.0
+
+- Check complex Helm templates with guarded parent mappings, nested list loops, range fallback branches and trimmed list-item mappings. Preserve literal and folded configuration blocks.
+- Resolve a limited set of guarded named templates from local chart helpers. Keep ambiguous calls partial and explain inline `toYaml` collection risks.
+- Select files with `--yaml-only`, `--changed`, `--changed-since REF` and config-relative `exclude` globs. The Action accepts `yaml-only` and `changed-since`.
+- Report excluded files separately in JSON. The standard preview and exit codes remain unchanged. Consumers of status strings should handle `excluded` when using exclusions.
+- Fully check all 93 files in the original trial, 675 of 693 files across twelve pinned charts and 53 of 56 Harbor templates. Test complete Harbor and KEDA renders in CI.
+- Git is required only for Git filters. Helm remains optional at runtime. The Prettier 3 plugin continues to use the chartfmt executable on PATH.
+
 ## 0.16.4
 
 - Add cargo-binstall metadata for the four release binaries and document installation with mise.

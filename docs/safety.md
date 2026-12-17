@@ -2,6 +2,14 @@
 
 A **skipped** file stays untouched. A **partial** file can receive verified edits while uncertain regions stay intact. Both produce exit code 2 with `--check` or `--write`.
 
+## Harbor and Alertmanager
+
+In Harbor, a topology spread constraint can start with `- {{ . | toYaml | indent 8 | trim }}` and continue with a sibling `labelSelector:`. chartfmt checks the expected mapping column and merges equivalent YAML stack states across branches. It preserves actions and embedded ConfigMap scalar contents. In chart mode it can also inspect local guarded mapping definitions before accepting a left-trimmed `template` call. A standalone file can remain partial when these definitions are unavailable.
+
+Three Harbor files remain partial. The helper file contains literal text between definitions. The nginx and Redis services use `ipFamilies: {{ toYaml .Values.ipFamily.families }}`. A nonempty array can render as `ipFamilies: - IPv4`, which Helm rejects. When editing the chart manually, place the list on its own lines, for example `ipFamilies: {{- toYaml .Values.ipFamily.families | nindent 4 }}` for a key at column two. Render with both empty and populated values before accepting a fix.
+
+For Alertmanager, the parent affinity key is guarded by an `or` of two settings. Each child requires one of those settings. chartfmt now checks that implication before grouping the conditions. If it cannot establish the relationship it keeps the branches independent. Large templates retain a 2,048-path limit for direct enumeration and separate limits on structural states, work and depth.
+
 ## Redis PodMonitor · skipped
 
 In Redis PodMonitor, `{{- with .Values.metrics.podMonitor.sampleLimit -}}` removes whitespace on both sides. When the limit is set, the next YAML key can join the previous line. The same applies to `targetLimit`. chartfmt skips this unsafe edit. In a disposable copy, try retaining the newline after each opening action, for example

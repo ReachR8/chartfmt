@@ -3,13 +3,24 @@ on: [push, pull_request]
 permissions:
   contents: read
 jobs:
+  portability:
+    strategy:
+      matrix:
+        os: [windows-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - run: cargo test --locked
   test:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
       - run: rustup component add rustfmt clippy
       - run: bash -n .github/scripts/check-release.sh
+      - run: bash .github/scripts/check-version.sh
+      - run: bash .github/scripts/test-action.sh
       - run: cargo fmt --check
+      - run: RUSTDOCFLAGS="-D warnings" cargo doc --locked --no-deps
       - run: cargo clippy --locked --all-targets -- -D warnings
       - run: cargo test --locked
       - uses: actions/setup-node@v4
@@ -33,3 +44,18 @@ jobs:
         run: cargo run --locked --release --example benchmark
       - name: Test changed upstream templates
         run: HELM="$PWD/linux-amd64/helm" cargo test --locked --test real -- --ignored
+      - uses: actions/checkout@v4
+        with:
+          repository: goharbor/harbor-helm
+          ref: 9f4c8d33cb5dc53459d60de6f6f14d2606a93fc9
+          path: target/harbor
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: kedacore/charts
+          ref: ba591aed2e891a2ee107b1761ce36077149ae711
+          path: target/keda
+          sparse-checkout: external-scaler-azure-cosmos-db
+          persist-credentials: false
+      - name: Compare complete Harbor and KEDA renders
+        run: HELM="$PWD/linux-amd64/helm" cargo test --locked --test upstream -- --ignored

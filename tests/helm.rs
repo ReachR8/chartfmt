@@ -929,3 +929,30 @@ fn config_block_and_conditional_args() {
         }
     }
 }
+
+#[test]
+#[ignore = "requires Helm"]
+fn range_else_and_trimmed_mapping() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    fs::create_dir(root.join("templates")).unwrap();
+    fs::copy("tests/chart/Chart.yaml", root.join("Chart.yaml")).unwrap();
+    let file = root.join("templates/demo.yaml");
+    let src = "apiVersion:   v1\nkind: Pod\nspec:\n  containers:\n  {{- range .Values.apps }}\n  - {{ . | toYaml | indent 4 | trim }}\n    image:    demo\n  {{- else }}\n  - name:   fallback\n    image:   busybox\n  {{- end }}\n";
+    let out = chartfmt::format(src).unwrap();
+    assert_ne!(src, out);
+    assert_eq!(chartfmt::format(&out).unwrap(), out);
+    for values in [
+        "apps=null",
+        "apps[0].name=one",
+        "apps[0].name=one,apps[1].name=two",
+    ] {
+        fs::write(&file, src).unwrap();
+        let before = YamlLoader::load_from_str(&render(root, values)).unwrap();
+        fs::write(&file, &out).unwrap();
+        assert_eq!(
+            before,
+            YamlLoader::load_from_str(&render(root, values)).unwrap()
+        );
+    }
+}

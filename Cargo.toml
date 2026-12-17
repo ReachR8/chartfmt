@@ -1,6 +1,6 @@
 [package]
 name = "chartfmt"
-version = "0.16.4"
+version = "1.0.0"
 edition = "2024"
 license = "Apache-2.0"
 description = "Format Helm charts while preserving Go template expressions and YAML values."
@@ -9,6 +9,7 @@ categories = ["command-line-utilities", "development-tools"]
 repository = "https://github.com/ReachR8/chartfmt"
 
 [dependencies]
+glob = "0.3.4"
 serde_json = "1.0.157"
 similar = "2"
 tempfile = "3.27.0"
