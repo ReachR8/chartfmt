@@ -3,7 +3,7 @@ const vscode = require('vscode');
 const { LanguageClient, TransportKind } = require('vscode-languageclient/node');
 
 let client;
-async function activate() {
+async function activate(context) {
   if (!vscode.workspace.isTrusted) return;
   const command = vscode.workspace.getConfiguration('chartfmt').get('executablePath', 'chartfmt');
   if (command !== 'chartfmt' && !path.isAbsolute(command)) {
@@ -15,7 +15,12 @@ async function activate() {
     { scheme: 'file', language: 'helm' },
     { scheme: 'file', language: 'helm-template' },
   ];
-  client = new LanguageClient('chartfmt', 'chartfmt', server, { documentSelector });
+  const configWatcher = vscode.workspace.createFileSystemWatcher('**/.chartfmt.toml');
+  context.subscriptions.push(configWatcher);
+  client = new LanguageClient('chartfmt', 'chartfmt', server, {
+    documentSelector,
+    synchronize: { fileEvents: configWatcher },
+  });
   try {
     await client.start();
   } catch (error) {

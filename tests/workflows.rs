@@ -207,6 +207,7 @@ fn lsp_formats_only_verified_in_memory_documents() {
     for mut msg in [
         json!({"id":1,"method":"initialize"}),
         json!({"method":"textDocument/didOpen","params":{"textDocument":doc}}),
+        json!({"method":"workspace/didChangeWatchedFiles","params":{"changes":[{"uri":"file:///project/.chartfmt.toml","type":2}]}}),
         json!({"id":2,"method":"textDocument/formatting","params":{"textDocument":doc}}),
         json!({"method":"textDocument/didChange","params":{"textDocument":doc2,"contentChanges":[{"text":"kind:   Pod\n{{- if .missing }}\n"}]}}),
         json!({"id":3,"method":"textDocument/formatting","params":{"textDocument":doc2}}),
@@ -239,6 +240,7 @@ fn lsp_formats_only_verified_in_memory_documents() {
         msgs[1]["params"]["diagnostics"][0]["range"]["start"]["line"],
         1
     );
+    assert_eq!(msgs.remove(2), msgs[1]);
     assert_eq!(msgs[2]["result"][0]["newText"], "# test\r\nkind: '🦀'");
     assert_eq!(msgs[2]["result"][0]["range"]["end"]["character"], 12);
     assert_eq!(msgs[3]["params"]["diagnostics"][0]["severity"], 2);
@@ -246,4 +248,20 @@ fn lsp_formats_only_verified_in_memory_documents() {
     assert_eq!(msgs[5]["params"]["diagnostics"], json!([]));
     assert_eq!(msgs[6]["error"]["code"], -32601);
     assert_eq!(msgs[7]["result"], Value::Null);
+}
+
+#[test]
+fn checking_another_file_preserves_clean_cache_entries() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    for name in ["a.yaml", "b.yaml"] {
+        fs::write(root.join(name), format!("name: {name}\n")).unwrap();
+        run(root, &["--cache", "--check", name], 0);
+    }
+    let result = cli(root)
+        .args(["--cache", "--check", "--verbose", "a.yaml"])
+        .output()
+        .unwrap();
+    assert!(result.status.success());
+    assert!(String::from_utf8_lossy(&result.stderr).contains("cache hit"));
 }

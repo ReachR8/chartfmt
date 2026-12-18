@@ -104,7 +104,7 @@ fn check_templates(extended: bool) {
             index_helpers(&base.join("templates"), &mut helpers);
         }
         let inspect = |src: &str| {
-            if file == "values.yaml" {
+            if file == "values.yaml" || file.starts_with("ci/") || file.starts_with("tests/") {
                 chartfmt::analyze_values(src, &config)
             } else if file.starts_with("templates/")
                 && file.rsplit('/').next().unwrap().starts_with('_')
@@ -198,7 +198,7 @@ fn check_templates(extended: bool) {
         count += 1;
     }
     if extended {
-        assert!(full >= 521, "only {full} checked in the additional charts");
+        assert!(full >= 544, "only {full} checked in the additional charts");
         assert!(count >= 2);
         return;
     }

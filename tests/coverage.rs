@@ -117,3 +117,23 @@ fn range_flag_prevents_impossible_empty_fallback() {
     let unknown = src.replace("$found = true", "$found = .Values.unknown");
     assert!(analyze(&unknown).issue.is_some());
 }
+
+#[test]
+fn escaped_apostrophes_trimmed_images_and_literal_values() {
+    for input in [
+        "description:   'The user''s temporary\n  token isn''t stored.'\nkind:   Pod\n",
+        "image: \"{{- include \"demo.image\" . }}:{{ .Values.tag }}\"\nkind:   Pod\n",
+    ] {
+        stable(
+            input,
+            &input
+                .replace("kind:   ", "kind: ")
+                .replace("description:   ", "description: "),
+        );
+    }
+    let src = "# chartfmt-ignore\nkeep:   this\nexpr: '{{ unknown }}'\nkind:   Pod\n";
+    assert_eq!(
+        analyze_values(src, &Config::default()).output,
+        src.replace("kind:   ", "kind: ")
+    );
+}

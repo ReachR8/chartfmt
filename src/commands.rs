@@ -54,7 +54,7 @@ pub fn doctor(dir: &Path) -> io::Result<()> {
     if let Some(c) = &config {
         println!("Config: {}", c.path.display());
     } else {
-        println!("Config: built-in defaults");
+        println!("Config: built-in defaults. Run chartfmt --init to create .chartfmt.toml.");
     }
     println!(
         "Settings: {:?}",
@@ -65,7 +65,7 @@ pub fn doctor(dir: &Path) -> io::Result<()> {
         if file.is_file() && dir.join("templates").is_dir() {
             "detected"
         } else {
-            "no Chart.yaml with templates/ here"
+            "no Chart.yaml with templates/ here. Try --recursive --check to search subdirectories."
         }
     );
     Ok(())
@@ -139,7 +139,10 @@ pub struct Watch {
     pub recursive: bool,
 }
 impl Watch {
-    fn snapshot(&self) -> io::Result<[u8; 32]> {
+    fn snapshot(
+        &self,
+        saved: &mut std::collections::HashMap<PathBuf, (std::time::SystemTime, u64, [u8; 32])>,
+    ) -> io::Result<[u8; 32]> {
         let roots = if self.recursive {
             charts(&self.inputs)?
         } else {
@@ -174,22 +177,41 @@ impl Watch {
             );
         }
         let mut hash = Sha256::new();
+        saved.retain(|p, _| paths.contains(p));
         for path in paths {
             hash.update(path.as_os_str().as_encoded_bytes());
             hash.update([0]);
-            hash.update(Sha256::digest(fs::read(path)?));
+            let meta = fs::metadata(&path)?;
+            let stamp = meta.modified()?;
+            let len = meta.len();
+            let digest = match saved.get(&path) {
+                Some((time, size, d)) if *time == stamp && *size == len => *d,
+                _ => {
+                    let d = Sha256::digest(fs::read(&path)?).into();
+                    saved.insert(path, (stamp, len, d));
+                    d
+                }
+            };
+            hash.update(digest);
         }
         Ok(hash.finalize().into())
     }
 
     pub fn run(self, mut check: impl FnMut()) -> io::Result<()> {
-        let mut last = self.snapshot()?;
+        let mut saved = std::collections::HashMap::new();
+        let mut last = self.snapshot(&mut saved)?;
+        let mut ticks = 0;
         eprintln!("Watching for changes (Ctrl+C to stop)");
         check();
         let mut error = None;
         loop {
             thread::sleep(Duration::from_millis(600));
-            match self.snapshot() {
+            ticks += 1;
+            if ticks == 10 {
+                saved.clear();
+                ticks = 0;
+            }
+            match self.snapshot(&mut saved) {
                 Ok(now) if now != last || error.is_some() => {
                     last = now;
                     error = None;

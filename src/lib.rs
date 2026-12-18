@@ -178,7 +178,10 @@ pub fn analyze_values(src: &str, config: &Config) -> Report {
     }
     let attempt = || -> Result<String> {
         let original = events(src)?;
-        let formatted = format_with(&src.replace("{{", "__"), config)?;
+        let masked = src.replace("{{", "__");
+        let protection = directives::Protection::parse(&masked).map_err(|e| e.reason)?;
+        let formatted = format_inner(&masked, config, &protection, true)?;
+        let formatted = protection.restore(&masked, formatted)?;
         if src.lines().count() != formatted.lines().count() {
             return Err("values line count changed");
         }
@@ -246,10 +249,15 @@ pub fn analyze_chart_helper(src: &str, config: &Config) -> Report {
 /// Format an entire source string, failing if any part cannot be verified.
 pub fn format_with(src: &str, config: &Config) -> Result<String> {
     let protection = directives::Protection::parse(src).map_err(|e| e.reason)?;
-    let formatted = format_inner(src, config, &protection)?;
+    let formatted = format_inner(src, config, &protection, false)?;
     protection.restore(src, formatted)
 }
-fn format_inner(src: &str, config: &Config, protection: &directives::Protection) -> Result<String> {
+fn format_inner(
+    src: &str,
+    config: &Config,
+    protection: &directives::Protection,
+    keep_columns: bool,
+) -> Result<String> {
     if src.contains('\t') || src.replace("\r\n", "").contains('\r') {
         return Err("tabs or unsupported line endings");
     }
@@ -258,6 +266,46 @@ fn format_inner(src: &str, config: &Config, protection: &directives::Protection)
     }
     let actions = scan::scan(src)?;
     let blocks = structure::blocks(&actions).map_err(|e| e.reason)?;
+    // A guard at the very start of a range can only omit that item.
+    // Validate the remaining body with the ordinary empty/repeated range model.
+    if src.contains("{{- continue }}") && actions.iter().all(|a| !a.text.contains('\n')) {
+        let lines: Vec<_> = src.split_inclusive('\n').collect();
+        let mut filtered = lines.clone();
+        let mut changed = false;
+        for block in blocks
+            .iter()
+            .filter(|b| b.kind == "range" && b.branches.is_empty())
+        {
+            let start = actions[block.open].line;
+            if let Some([guard, skip, end]) = lines.get(start..start + 3)
+                && lines[start - 1].trim() == actions[block.open].text
+                && guard
+                    .trim()
+                    .strip_prefix("{{- if not $")
+                    .and_then(|v| v.strip_suffix(" }}"))
+                    .is_some_and(|v| {
+                        !v.is_empty() && v.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_')
+                    })
+                && skip.trim() == "{{- continue }}"
+                && end.trim() == "{{- end }}"
+            {
+                filtered[start..start + 3].fill("\n");
+                changed = true;
+            }
+        }
+        if changed {
+            let out = format_with(&filtered.concat(), config)?;
+            if out.split_inclusive('\n').count() != lines.len() {
+                return Err("range line count changed");
+            }
+            return Ok(lines
+                .iter()
+                .zip(filtered)
+                .zip(out.split_inclusive('\n'))
+                .map(|((&raw, masked), new)| if raw == masked { new } else { raw })
+                .collect());
+        }
+    }
     if !actions.is_empty()
         && src
             .lines()
@@ -301,7 +349,8 @@ fn format_inner(src: &str, config: &Config, protection: &directives::Protection)
         return Err("right trim can join YAML lines");
     }
     let templated = !actions.is_empty();
-    let fixed_columns = protection.active()
+    let fixed_columns = keep_columns
+        || protection.active()
         || templated
             && !(actions
                 .iter()
@@ -330,8 +379,9 @@ fn format_inner(src: &str, config: &Config, protection: &directives::Protection)
             if line.contains("{{") || (!content.is_empty() && col <= base) {
                 return Err("multiline quoted value");
             }
-            if content.contains('\'') {
-                if !content.ends_with('\'') || content.matches('\'').count() != 1 {
+            let unescaped = content.replace("''", "");
+            if unescaped.contains('\'') {
+                if !unescaped.ends_with('\'') || unescaped.matches('\'').count() != 1 {
                     return Err("multiline quoted value");
                 }
                 quoted = None;
@@ -347,6 +397,9 @@ fn format_inner(src: &str, config: &Config, protection: &directives::Protection)
             && mapping(content).is_none()
         {
             out.push_str(raw);
+            if !templated && !fixed_columns {
+                return format_inner(src, config, protection, true);
+            }
             continue;
         }
         plain = None;
@@ -432,7 +485,10 @@ fn format_inner(src: &str, config: &Config, protection: &directives::Protection)
                 if value.starts_with(|c: char| c.is_alphanumeric()) && !value.contains(" #") {
                     plain = Some(line.len() - body.len());
                 }
-                if value.starts_with('\'') && value.matches('\'').count() == 1 {
+                if value
+                    .strip_prefix('\'')
+                    .is_some_and(|tail| !tail.replace("''", "").contains('\''))
+                {
                     quoted = Some(col)
                 } else {
                     scalar(value)?

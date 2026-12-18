@@ -43,6 +43,12 @@ impl Diagnostic {
             "indent could join YAML lines" => {
                 "Inspect the rendered line break around the trim marker with helm template."
             }
+            "range must generate list items or dynamic keys" => {
+                "Check the first emitted line of each loop iteration. Guard the entire item if its leading dash is optional."
+            }
+            "action in block scalar" => {
+                "Check that generated lines stay indented under the scalar header, including when a conditional is empty."
+            }
             "invalid or unsupported YAML" => {
                 "Check the YAML syntax and indentation in each rendered branch."
             }
@@ -284,7 +290,9 @@ fn locate(src: &str, actions: &[scan::Action], reason: &str) -> Option<usize> {
             .map(|a| a.line);
     }
     let flat = crate::flatten(src, actions).ok()?;
-    let n = if reason == "overlapping block scalar sources" {
+    let n = if reason == "range must generate list items or dynamic keys" {
+        template::branch_location(&flat)?
+    } else if reason == "overlapping block scalar sources" {
         template::source_conflict(&flat)?
     } else if reason == "too many reachable branches" {
         template::branch_location(&flat)?

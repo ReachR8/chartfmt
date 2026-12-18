@@ -2,7 +2,7 @@
 chartfmt:
   stage: test
   image:
-    name: ghcr.io/reachr8/chartfmt:1.1.0
+    name: ghcr.io/reachr8/chartfmt:1.1.1
     entrypoint: [""]
   script:
     - chartfmt --recursive --sarif ./charts > chartfmt.sarif

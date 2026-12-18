@@ -88,10 +88,18 @@ impl Settings {
 }
 
 pub fn values(path: &Path) -> bool {
+    if !yaml(path) || path.ancestors().skip(1).any(|p| p.ends_with("templates")) {
+        return false;
+    }
     matches!(
         path.file_name().and_then(|n| n.to_str()),
         Some("values.yaml" | "values.yml")
-    ) && !path.ancestors().skip(1).any(|p| p.ends_with("templates"))
+    ) || path.ancestors().skip(1).any(|dir| {
+        (dir.ends_with("ci") || dir.ends_with("tests"))
+            && dir
+                .parent()
+                .is_some_and(|root| root.join("Chart.yaml").is_file())
+    })
 }
 
 pub fn yaml(path: &Path) -> bool {

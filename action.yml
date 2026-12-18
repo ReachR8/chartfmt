@@ -21,7 +21,7 @@ inputs:
     default: 'true'
   version:
     description: Release tag of the chartfmt binary
-    default: v1.1.0
+    default: v1.1.1
 runs:
   using: composite
   steps:

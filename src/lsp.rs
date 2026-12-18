@@ -86,7 +86,7 @@ fn diagnostics(uri: &str, text: &str) -> Value {
                 (
                     output::first_change(text, &result.output),
                     3,
-                    "Document needs formatting".to_owned(),
+                    "Run Format Document to apply chartfmt spacing.".to_owned(),
                 )
             } else {
                 return json!([]);
@@ -119,7 +119,7 @@ fn edits(uri: &str, text: &str) -> Value {
 }
 
 pub fn serve() -> io::Result<()> {
-    let mut docs: HashMap<String, String> = HashMap::new();
+    let mut docs: HashMap<String, (String, Option<i64>)> = HashMap::new();
     let mut input = io::stdin().lock();
     let mut out = io::stdout().lock();
     let mut shutdown = false;
@@ -152,6 +152,18 @@ pub fn serve() -> io::Result<()> {
             continue;
         }
         match method {
+            "workspace/didChangeWatchedFiles" => {
+                for (uri, (text, version)) in &docs {
+                    let mut data = json!({"uri":uri,"diagnostics":diagnostics(uri,text)});
+                    if let Some(version) = version {
+                        data["version"] = json!(version);
+                    }
+                    send(
+                        &mut out,
+                        json!({"jsonrpc":"2.0","method":"textDocument/publishDiagnostics","params":data}),
+                    )?;
+                }
+            }
             "initialize" if !initialized => {
                 initialized = true;
                 send(
@@ -184,7 +196,7 @@ pub fn serve() -> io::Result<()> {
                     let Some(text) = text else {
                         continue;
                     };
-                    docs.insert(uri.to_owned(), text.to_owned());
+                    docs.insert(uri.to_owned(), (text.to_owned(), doc["version"].as_i64()));
                     diagnostics(uri, text)
                 };
                 let mut data = json!({"uri":uri,"diagnostics":findings});
@@ -198,7 +210,7 @@ pub fn serve() -> io::Result<()> {
             }
             "textDocument/formatting" => {
                 let response = match docs.get(uri) {
-                    Some(text) => reply(edits(uri, text)),
+                    Some((text, _)) => reply(edits(uri, text)),
                     None => error(-32602, "open the document before formatting"),
                 };
                 send(&mut out, response)?;

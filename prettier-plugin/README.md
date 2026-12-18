@@ -1,6 +1,6 @@
 # Editor integrations and Prettier 3
 
-Install [chartfmt](https://github.com/ReachR8/chartfmt/releases/tag/v1.1.0) and make sure the editor can find
+Install [chartfmt](https://github.com/ReachR8/chartfmt/releases/tag/v1.1.1) and make sure the editor can find
 `chartfmt` on PATH. These integrations format the current buffer through stdin.
 Try manual formatting first. Saving the result can apply partial previews even
 with `partial_writes = false`. Use `chartfmt --check ./my-chart` in CI to catch

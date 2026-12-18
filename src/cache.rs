@@ -61,7 +61,11 @@ impl Cache {
     pub fn remember(&mut self, key: [u8; 32]) {
         self.next.insert(key);
     }
-    pub fn save(self) -> io::Result<()> {
+    pub fn save(mut self) -> io::Result<()> {
+        // Keep prior clean entries across disjoint invocations, up to ~3 MiB.
+        if self.loaded.len() + self.next.len() <= 100_000 {
+            self.next.extend(self.loaded.iter().copied());
+        }
         if self.next == self.loaded {
             return Ok(());
         }

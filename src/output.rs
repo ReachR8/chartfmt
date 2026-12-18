@@ -29,7 +29,17 @@ pub fn diff(name: &str, before: &str, after: &str, color: bool) -> io::Result<()
                 continue;
             }
         };
-        write!(out, "\x1b[{code}m{}\x1b[0m", line.trim_end_matches('\n'))?;
+        let body = line.trim_end_matches(['\r', '\n']);
+        let visible = if n >= 2 && matches!(code, "31" | "32") {
+            body.trim_end_matches(' ')
+        } else {
+            body
+        };
+        write!(out, "\x1b[{code}m{visible}")?;
+        if visible != body {
+            write!(out, "\x1b[7m{}", &body[visible.len()..])?;
+        }
+        write!(out, "\x1b[0m")?;
         if line.ends_with('\n') {
             writeln!(out)?;
         }

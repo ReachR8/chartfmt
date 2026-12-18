@@ -956,3 +956,30 @@ fn range_else_and_trimmed_mapping() {
         );
     }
 }
+
+#[test]
+#[ignore = "requires Helm"]
+fn guarded_range() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    fs::create_dir(root.join("templates")).unwrap();
+    fs::copy("tests/chart/Chart.yaml", root.join("Chart.yaml")).unwrap();
+    let path = root.join("templates/items.yaml");
+    let input = "apiVersion:   v1\r\nkind: List\r\nitems:\r\n{{- range $i, $app := .Values.items }}\r\n{{- if not $app }}\r\n{{- continue }}\r\n{{- end }}\r\n  - name: {{ $app | quote }}\r\n{{- end }}\r\n";
+    let output = chartfmt::format(input).unwrap();
+    assert_eq!(output, input.replace("apiVersion:   ", "apiVersion: "));
+    assert_eq!(chartfmt::format(&output).unwrap(), output);
+    for values in [
+        "unused=true",
+        "items[0]=false",
+        "items[0]=first,items[1]=false,items[2]=third",
+    ] {
+        fs::write(&path, input).unwrap();
+        let before = render(root, values);
+        fs::write(&path, &output).unwrap();
+        assert_eq!(
+            YamlLoader::load_from_str(&before).unwrap(),
+            YamlLoader::load_from_str(&render(root, values)).unwrap()
+        );
+    }
+}

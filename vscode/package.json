@@ -2,7 +2,7 @@
   "name": "chartfmt",
   "displayName": "chartfmt for Helm",
   "description": "Format Helm chart templates and see inline diagnostics through the chartfmt language server.",
-  "version": "1.1.0",
+  "version": "1.1.1",
   "publisher": "ReachR8",
   "license": "Apache-2.0",
   "repository": {

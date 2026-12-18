@@ -1,5 +1,10 @@
 # chartfmt
 
+[![CI](https://github.com/ReachR8/chartfmt/actions/workflows/check.yml/badge.svg?branch=main)](https://github.com/ReachR8/chartfmt/actions/workflows/check.yml)
+[![Release](https://img.shields.io/github/v/release/ReachR8/chartfmt)](https://github.com/ReachR8/chartfmt/releases/latest)
+[![License](https://img.shields.io/github/license/ReachR8/chartfmt)](LICENSE)
+[![Chart files fully checked](https://img.shields.io/badge/chart_files_checked-96.2%25-blue)](docs/development.md#benchmark)
+
 Format Helm charts while preserving Go template expressions and YAML values.
 
 ## See it in action
@@ -55,7 +60,7 @@ spec:
 mise use -g github:ReachR8/chartfmt
 ```
 
-Get v1.1.0 from [GitHub Releases](https://github.com/ReachR8/chartfmt/releases/tag/v1.1.0) or use [Homebrew, Cargo or Docker](docs/usage.md#installation). The crate on crates.io can lag GitHub.
+Get v1.1.1 from [GitHub Releases](https://github.com/ReachR8/chartfmt/releases/tag/v1.1.1) or use [Homebrew, Cargo or Docker](docs/usage.md#installation). The crate on crates.io can lag GitHub.
 
 ## Try it
 

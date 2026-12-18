@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.1.1
+
+- Fully check 1,225 of 1,274 files across 30 pinned charts, up from 1,202. Support more quoted includes, guarded ranges and escaped apostrophes in multiline YAML. Treat YAML test data under chart ci/ and tests/ as values.
+- Reuse clean cache entries across separate checks and avoid rereading unchanged files on every watch poll.
+- Refresh VS Code diagnostics after .chartfmt.toml changes, highlight trailing spaces in colored diffs and improve doctor guidance.
+- Cancel superseded checks and generate a Homebrew formula from verified release checksums.
+
 ## 1.1.0
 
 - Resolve more chart-local helpers, validation actions and newline boundaries. Recognize conditional dashboard entries and explain overlapping JSON and file sources.

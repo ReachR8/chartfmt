@@ -131,6 +131,10 @@ pub(super) fn expression(s: &str) -> bool {
                     | "lookup"
                     | "semverCompare"
                     | "append"
+                    | "unset"
+                    | "mustRegexFind"
+                    | "regexFind"
+                    | "base"
                     | "prepend"
                     | "fromJsonArray"
                     | "fromJson"
@@ -235,6 +239,7 @@ fn scalar_action(s: &str) -> bool {
             || s.contains("(print "))
         || s.starts_with("template ") && (s.contains("(tuple ") || s.contains("(dict "))
         || s == ". | quote"
+        || s.starts_with("float64 ")
         || s.starts_with("int ")
         || s.starts_with("int64 ")
         || s.starts_with("include ") && s.split_whitespace().nth(2).is_some_and(field)
@@ -272,7 +277,11 @@ fn scalar_action(s: &str) -> bool {
     let parts = s.split_whitespace().collect::<Vec<_>>();
     match parts.as_slice() {
         ["include" | "template", name, "." | "$"] => helper_name(name),
-        ["include" | "template", name, var] if key_variable(var).is_some() => helper_name(name),
+        ["include" | "template", name, var]
+            if key_variable(var).is_some() || var.starts_with("$.") && expression(var) =>
+        {
+            helper_name(name)
+        }
         [p] => {
             *p == "."
                 || p.strip_prefix(['.', '$']).is_some_and(|v| {
@@ -449,6 +458,7 @@ pub fn classify(line: &str) -> Result<Line, &'static str> {
         && line[key.column + key.text.len()..value.column].trim() == ":"
         && line[value.column + value.text.len()..].trim().is_empty()
         && (value.body().ends_with("| quote")
+            || value.body().ends_with("| squote")
             || value.body().ends_with("| b64enc")
             || value
                 .body()
@@ -542,9 +552,15 @@ pub fn classify(line: &str) -> Result<Line, &'static str> {
     if let Some((_, value)) = crate::mapping(content)
         && value.contains("{{")
         && !content[..content.len() - value.len()].contains("{{")
-        && actions
-            .iter()
-            .all(|a| !a.left && !a.right && scalar_action(a.body()))
+        && actions.iter().all(|a| {
+            (!a.left
+                || (value.starts_with('"')
+                    && value.ends_with('"')
+                    && a.column == content.len() - value.len() + 1 + line.len() - content.len()
+                    && a.body().starts_with("include ")))
+                && !a.right
+                && scalar_action(a.body())
+        })
         && (value.starts_with(actions[0].text)
             || value.split_once("{{").is_some_and(|(s, _)| {
                 s.bytes()
@@ -553,6 +569,14 @@ pub fn classify(line: &str) -> Result<Line, &'static str> {
             || value.starts_with("http://")
             || value.starts_with("https://")
             || value.starts_with(['\'', '"', '[']) && value.ends_with(['\'', '"', ']']))
+    {
+        return Ok(Line::Dynamic);
+    }
+    if line.trim_start().starts_with("- \"{{- include ")
+        && line.ends_with('"')
+        && actions.iter().all(|a| {
+            !a.right && scalar_action(a.body()) && (!a.left || a.offset == actions[0].offset)
+        })
     {
         return Ok(Line::Dynamic);
     }
@@ -619,7 +643,7 @@ pub fn classify(line: &str) -> Result<Line, &'static str> {
             && !actions[0].right
             && prefix.is_empty()
             && let Some((path, tail)) = rest.split_once(" | indent ")
-            && field(path)
+            && (field(path) || key_variable(path).is_some())
             && let Some((width, "." | "$")) = tail.split_once(") ")
             && let Ok(n @ 1..=128) = width.parse()
         {
@@ -1188,6 +1212,7 @@ fn variants_at<'a>(
                     if let Some(begin) = start.take()
                         && active
                     {
+                        *at = s;
                         finish_range(&mut out, begin, repeat, budget)?;
                     }
                     *seen = true;
@@ -1196,6 +1221,7 @@ fn variants_at<'a>(
                 Line::End => {
                     let (parent, _, start) = stack.pop().ok_or("unexpected end")?;
                     if active && let Some(begin) = start {
+                        *at = s;
                         finish_range(&mut out, begin, repeat, budget)?;
                     }
                     active = parent;
