@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.1.2
+
+- Keep checking other files when a watched file is renamed or deleted. Report the missing path and resume checking it automatically when it returns.
+
 ## 1.1.1
 
 - Fully check 1,225 of 1,274 files across 30 pinned charts, up from 1,202. Support more quoted includes, guarded ranges and escaped apostrophes in multiline YAML. Treat YAML test data under chart ci/ and tests/ as values.

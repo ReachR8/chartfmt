@@ -141,6 +141,7 @@ pub struct Watch {
 impl Watch {
     fn snapshot(
         &self,
+        allow_missing: bool,
         saved: &mut std::collections::HashMap<PathBuf, (std::time::SystemTime, u64, [u8; 32])>,
     ) -> io::Result<[u8; 32]> {
         let roots = if self.recursive {
@@ -181,7 +182,17 @@ impl Watch {
         for path in paths {
             hash.update(path.as_os_str().as_encoded_bytes());
             hash.update([0]);
-            let meta = fs::metadata(&path)?;
+            // After startup a missing input is a state change. The normal
+            // check reports the missing path and still processes its peers.
+            let meta = match fs::metadata(&path) {
+                Err(e) if allow_missing && e.kind() == io::ErrorKind::NotFound => {
+                    saved.remove(&path);
+                    hash.update([0]);
+                    continue;
+                }
+                result => result?,
+            };
+            hash.update([1]);
             let stamp = meta.modified()?;
             let len = meta.len();
             let digest = match saved.get(&path) {
@@ -199,7 +210,7 @@ impl Watch {
 
     pub fn run(self, mut check: impl FnMut()) -> io::Result<()> {
         let mut saved = std::collections::HashMap::new();
-        let mut last = self.snapshot(&mut saved)?;
+        let mut last = self.snapshot(false, &mut saved)?;
         let mut ticks = 0;
         eprintln!("Watching for changes (Ctrl+C to stop)");
         check();
@@ -211,7 +222,7 @@ impl Watch {
                 saved.clear();
                 ticks = 0;
             }
-            match self.snapshot(&mut saved) {
+            match self.snapshot(true, &mut saved) {
                 Ok(now) if now != last || error.is_some() => {
                     last = now;
                     error = None;

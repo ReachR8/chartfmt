@@ -60,7 +60,7 @@ spec:
 mise use -g github:ReachR8/chartfmt
 ```
 
-Get v1.1.1 from [GitHub Releases](https://github.com/ReachR8/chartfmt/releases/tag/v1.1.1) or use [Homebrew, Cargo or Docker](docs/usage.md#installation). The crate on crates.io can lag GitHub.
+Get v1.1.2 from [GitHub Releases](https://github.com/ReachR8/chartfmt/releases/tag/v1.1.2) or use [Homebrew, Cargo or Docker](docs/usage.md#installation). The crate on crates.io can lag GitHub.
 
 ## Try it
 

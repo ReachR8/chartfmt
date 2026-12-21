@@ -2,7 +2,7 @@
 
 ## VS Code
 
-Install [the VSIX and the matching chartfmt binary](https://github.com/ReachR8/chartfmt/releases/tag/v1.1.1). Run **Extensions: Install from VSIX** and open a trusted chart folder. Use **Format Document With…** to select chartfmt. See the [extension guide](../vscode/README.md) for format on save and executable settings. The [Prettier plugin](../prettier-plugin/README.md) remains available for projects using Prettier 3.
+Install [the VSIX and the matching chartfmt binary](https://github.com/ReachR8/chartfmt/releases/tag/v1.1.2). Run **Extensions: Install from VSIX** and open a trusted chart folder. Use **Format Document With…** to select chartfmt. See the [extension guide](../vscode/README.md) for format on save and executable settings. The [Prettier plugin](../prettier-plugin/README.md) remains available for projects using Prettier 3.
 
 ## Other language clients
 
@@ -33,7 +33,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - uses: ReachR8/chartfmt@v1.1.1
+      - uses: ReachR8/chartfmt@v1.1.2
         with:
           path: charts
           recursive: 'true'
@@ -47,8 +47,8 @@ To integrate an installed binary directly, use `chartfmt --github ./my-chart`. F
 The GHCR image runs Linux x86-64 binaries as an unprivileged user. The working directory is `/work`. Mount a chart read-only for checks. For writes, map the container user to the owner of the files and use a writable mount.
 
 ```sh
-docker run --rm -v "$PWD:/work:ro" ghcr.io/reachr8/chartfmt:1.1.1 --check .
-docker run --rm --user "$(id -u):$(id -g)" -v "$PWD:/work" ghcr.io/reachr8/chartfmt:1.1.1 --write .
+docker run --rm -v "$PWD:/work:ro" ghcr.io/reachr8/chartfmt:1.1.2 --check .
+docker run --rm --user "$(id -u):$(id -g)" -v "$PWD:/work" ghcr.io/reachr8/chartfmt:1.1.2 --write .
 ```
 
 The [GitLab job](examples/gitlab-ci.yml) overrides the container entrypoint, checks the charts directory and saves a SARIF artifact on both success and failure. Adjust the directory and stage when merging it into your pipeline.

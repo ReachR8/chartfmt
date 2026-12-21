@@ -168,6 +168,39 @@ fn colored_diff_and_ci_reports() {
     run(root, &["--color", "maybe", file], 2);
 }
 #[test]
+fn watch_keeps_other_files_active_during_a_rename() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path();
+    let a = root.join("a.yaml");
+    let b = root.join("b.yaml");
+    fs::write(&a, "kind:   Pod\n").unwrap();
+    fs::write(&b, "kind: Service\n").unwrap();
+    let mut child = cli(root)
+        .args(["--watch", "--write", "a.yaml", "b.yaml"])
+        .stderr(Stdio::null())
+        .spawn()
+        .unwrap();
+    let wait = |path: &Path, want: &str| {
+        (0..100).any(|_| {
+            thread::sleep(Duration::from_millis(50));
+            fs::read_to_string(path).ok().as_deref() == Some(want)
+        })
+    };
+    let started = wait(&a, "kind: Pod\n");
+    fs::rename(&a, root.join("old.yaml")).unwrap();
+    fs::write(&b, "kind:    Secret\n").unwrap();
+    let other = wait(&b, "kind: Secret\n");
+    fs::write(&a, "kind:    Job\n").unwrap();
+    let restored = wait(&a, "kind: Job\n");
+    let _ = child.kill();
+    child.wait().unwrap();
+    assert!(
+        started && other && restored,
+        "started={started}, other={other}, restored={restored}"
+    );
+}
+
+#[test]
 fn watch_reloads_config_and_formats_new_files() {
     let temp = tempfile::tempdir().unwrap();
     let root = temp.path();
