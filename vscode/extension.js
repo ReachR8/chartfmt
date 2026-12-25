@@ -4,6 +4,7 @@ const { LanguageClient, TransportKind } = require('vscode-languageclient/node');
 
 let client;
 let configWatcher;
+let helperWatcher;
 
 function executablePath() {
   const command = vscode.workspace.getConfiguration('chartfmt').get('executablePath', 'chartfmt');
@@ -13,29 +14,46 @@ function executablePath() {
   return command;
 }
 
-async function startClient() {
-  const command = executablePath();
-  const server = { command, args: ['--lsp'], transport: TransportKind.stdio };
-  const documentSelector = [
-    { scheme: 'file', pattern: '**/templates/**/*.{yaml,yml,tpl,gotmpl}' },
-    { scheme: 'file', pattern: '**/values.{yaml,yml}' },
-    { scheme: 'file', language: 'helm' },
-    { scheme: 'file', language: 'helm-template' },
-  ];
-  client = new LanguageClient('chartfmt', 'chartfmt', server, {
-    documentSelector,
-    synchronize: { fileEvents: configWatcher },
-  });
+async function showStartupError() {
+  const choice = await vscode.window.showErrorMessage(
+    'Could not start chartfmt. Install chartfmt 1.1+ or set chartfmt.executablePath.',
+    'Open Settings',
+  );
+  if (choice === 'Open Settings') {
+    await vscode.commands.executeCommand('workbench.action.openSettings', 'chartfmt.executablePath');
+  }
+}
+
+async function stopClient() {
+  const current = client;
+  client = undefined;
+  if (!current) return;
   try {
-    await client.start();
+    await current.stop();
+  } catch {
+    // A client that never finished starting may reject stop().
+  }
+}
+
+async function startClient() {
+  try {
+    const command = executablePath();
+    const server = { command, args: ['--lsp'], transport: TransportKind.stdio };
+    const documentSelector = [
+      { scheme: 'file', pattern: '**/templates/**/*.{yaml,yml,tpl,gotmpl}' },
+      { scheme: 'file', pattern: '**/values.{yaml,yml}' },
+      { scheme: 'file', language: 'helm' },
+      { scheme: 'file', language: 'helm-template' },
+    ];
+    const next = new LanguageClient('chartfmt', 'chartfmt', server, {
+      documentSelector,
+      synchronize: { fileEvents: [configWatcher, helperWatcher] },
+    });
+    client = next;
+    await next.start();
   } catch (error) {
-    const choice = await vscode.window.showErrorMessage(
-      'Could not start chartfmt. Install chartfmt 1.1+ or set chartfmt.executablePath.',
-      'Open Settings',
-    );
-    if (choice === 'Open Settings') {
-      await vscode.commands.executeCommand('workbench.action.openSettings', 'chartfmt.executablePath');
-    }
+    await stopClient();
+    await showStartupError();
     throw error;
   }
 }
@@ -43,14 +61,12 @@ async function startClient() {
 async function activate(context) {
   if (!vscode.workspace.isTrusted) return;
   configWatcher = vscode.workspace.createFileSystemWatcher('**/.chartfmt.toml');
-  context.subscriptions.push(configWatcher);
+  helperWatcher = vscode.workspace.createFileSystemWatcher('**/templates/**/*.tpl');
+  context.subscriptions.push(configWatcher, helperWatcher);
   context.subscriptions.push(
     vscode.workspace.onDidChangeConfiguration(async (event) => {
       if (!event.affectsConfiguration('chartfmt.executablePath')) return;
-      if (client) {
-        await client.stop();
-        client = undefined;
-      }
+      await stopClient();
       try {
         await startClient();
       } catch {
@@ -62,7 +78,7 @@ async function activate(context) {
 }
 
 async function deactivate() {
-  if (client) await client.stop();
+  await stopClient();
 }
 
 module.exports = { activate, deactivate };

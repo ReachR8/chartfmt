@@ -669,7 +669,11 @@ fn run(watching: bool) -> ExitCode {
             ));
         }
         if !dir && let Some(path) = stdin_filepath.as_deref() {
-            helpers = commands::chart_helpers(Path::new(path));
+            helpers = if cache_enabled {
+                commands::chart_helpers_with_digest(Path::new(path), Some(&mut digest))
+            } else {
+                commands::chart_helpers(Path::new(path))
+            };
         }
         contexts.push(Context {
             helpers,

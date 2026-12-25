@@ -85,6 +85,13 @@ pub fn doctor(dir: &Path) -> io::Result<()> {
 }
 
 pub fn chart_helpers(path: &Path) -> chartfmt::ChartHelpers {
+    chart_helpers_with_digest(path, None)
+}
+
+pub fn chart_helpers_with_digest(
+    path: &Path,
+    mut digest: Option<&mut Sha256>,
+) -> chartfmt::ChartHelpers {
     let mut helpers = chartfmt::ChartHelpers::default();
     let Some(templates) = path
         .ancestors()
@@ -95,15 +102,27 @@ pub fn chart_helpers(path: &Path) -> chartfmt::ChartHelpers {
     let mut files = Vec::new();
     if crate::discover(templates, &mut files).is_err() {
         helpers.invalidate();
+        if let Some(digest) = digest.as_mut() {
+            digest.update(b"unreadable");
+        }
         return helpers;
     }
+    files.sort();
     for file in files {
         let helper = Path::new(&file);
         if helper.extension().is_some_and(|ext| ext == "tpl") {
             match fs::read_to_string(helper) {
-                Ok(src) => helpers.add(&src),
+                Ok(src) => {
+                    if let Some(digest) = digest.as_mut() {
+                        digest.update(Sha256::digest(src.as_bytes()));
+                    }
+                    helpers.add(&src);
+                }
                 Err(_) => {
                     helpers.invalidate();
+                    if let Some(digest) = digest.as_mut() {
+                        digest.update(b"unreadable");
+                    }
                     break;
                 }
             }

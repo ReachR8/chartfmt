@@ -198,7 +198,15 @@ fn lsp_loads_sibling_template_helpers() {
     let src = "kind:   ConfigMap\ndata:\n  {{- template \"demo.labels\" . }}\n  other:    safe\n";
     let file = root.join("templates/demo.yaml");
     fs::write(&file, src).unwrap();
-    let uri = format!("file://{}", file.canonicalize().unwrap().display());
+    // Canonicalize so the path is absolute, then convert with Url::from_file_path.
+    // format!("file://{}", canonicalize().display()) is invalid on Windows because
+    // canonicalize returns a \\?\ prefix that Url::to_file_path cannot parse.
+    let canonical = file.canonicalize().unwrap();
+    let uri = url::Url::from_file_path(&canonical)
+        .unwrap_or_else(|_| panic!("file URI for {}", canonical.display()))
+        .to_string();
+    assert!(uri.starts_with("file:"));
+    assert!(!uri.contains(r"\\?\"));
     let mut server = cli()
         .args(["--lsp"])
         .current_dir(root)
@@ -239,4 +247,51 @@ fn lsp_loads_sibling_template_helpers() {
         msgs[2]["result"][0]["newText"],
         "kind: ConfigMap\ndata:\n  {{- template \"demo.labels\" . }}\n  other: safe\n"
     );
+}
+
+#[test]
+fn cache_invalidates_when_stdin_filepath_helpers_change() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    chart(root);
+    let def = "{{- define \"demo.labels\" -}}\n  {{- if .Values.enabled }}\n  flag: true\n  {{- end }}\n{{- end -}}\n";
+    fs::write(root.join("templates/_helpers.tpl"), def).unwrap();
+    let src = "kind: ConfigMap\ndata:\n  {{- template \"demo.labels\" . }}\n  other: safe\n";
+    let file = root.join("templates/demo.yaml");
+    fs::write(&file, src).unwrap();
+    let run = |verbose: bool| {
+        let mut cmd = cli();
+        cmd.current_dir(root)
+            .env("CHARTFMT_CACHE_DIR", root.join(".cache"))
+            .args(["--cache", "--check", "--stdin-filepath"])
+            .arg(&file)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped());
+        if verbose {
+            cmd.arg("--verbose");
+        }
+        let mut child = cmd.spawn().unwrap();
+        child
+            .stdin
+            .take()
+            .unwrap()
+            .write_all(src.as_bytes())
+            .unwrap();
+        child.wait_with_output().unwrap()
+    };
+    let first = run(true);
+    assert!(first.status.success(), "{:?}", first.stderr);
+    assert!(!String::from_utf8_lossy(&first.stderr).contains("cache hit"));
+    let second = run(true);
+    assert!(second.status.success(), "{:?}", second.stderr);
+    assert!(String::from_utf8_lossy(&second.stderr).contains("cache hit"));
+    fs::write(
+        root.join("templates/_helpers.tpl"),
+        "{{- define \"demo.other\" -}}\n  {{- if .Values.enabled }}\n  flag: true\n  {{- end }}\n{{- end -}}\n",
+    )
+    .unwrap();
+    let third = run(true);
+    assert_eq!(third.status.code(), Some(2), "{:?}", third.stderr);
+    assert!(!String::from_utf8_lossy(&third.stderr).contains("cache hit"));
 }
