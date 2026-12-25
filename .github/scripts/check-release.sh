@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 set -euo pipefail
-[[ $CHARTFMT_VERSION =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "Expected a tag like v0.13.0" >&2; exit 2; }
+[[ $CHARTFMT_VERSION =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "Expected a tag like v1.1.2" >&2; exit 2; }
 case "$RUNNER_OS/$RUNNER_ARCH" in
   Linux/X64) asset=chartfmt-linux-x86_64 ;;
   macOS/ARM64) asset=chartfmt-macos-arm64 ;;
@@ -37,5 +37,8 @@ case "${CHARTFMT_YAML_ONLY:-false}" in
 esac
 if [[ -n "${CHARTFMT_CHANGED_SINCE:-}" ]]; then
   args+=(--changed-since "$CHARTFMT_CHANGED_SINCE")
+fi
+if [[ -n "${CHARTFMT_CONFIG:-}" ]]; then
+  args+=(--config "$CHARTFMT_CONFIG")
 fi
 "$tmp/$asset" "${args[@]}" -- "$CHARTFMT_PATH"

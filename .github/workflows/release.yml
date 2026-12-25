@@ -26,7 +26,7 @@ jobs:
             asset: chartfmt-macos-x86_64
     runs-on: ${{ matrix.os }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - shell: bash
         run: |
           bash .github/scripts/check-version.sh
@@ -38,7 +38,7 @@ jobs:
           "target/${{ matrix.target }}/release/chartfmt${{ matrix.suffix }}" --check tests/fixtures/format/loops.out.yaml
           mkdir dist
           cp "target/${{ matrix.target }}/release/chartfmt${{ matrix.suffix }}" "dist/${{ matrix.asset }}"
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: ${{ matrix.asset }}
           path: dist/*
@@ -46,8 +46,8 @@ jobs:
   editor:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
         with:
           node-version: 22
       - run: bash .github/scripts/check-version.sh
@@ -57,7 +57,7 @@ jobs:
           version=$(node -p 'require("./vscode/package.json").version')
           mkdir dist
           mv vscode/chartfmt.vsix "dist/chartfmt-${version}.vsix"
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: chartfmt-vsix
           path: dist/*
@@ -66,10 +66,10 @@ jobs:
     needs: [build, editor]
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           persist-credentials: false
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           path: dist
           merge-multiple: true
@@ -80,12 +80,12 @@ jobs:
           sha256sum chartfmt-* > SHA256SUMS
           sha256sum --check SHA256SUMS
       - run: node .github/scripts/update-homebrew.cjs dist/SHA256SUMS
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: chartfmt-homebrew
           path: Formula/chartfmt.rb
           if-no-files-found: error
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: chartfmt-release
           path: dist/*

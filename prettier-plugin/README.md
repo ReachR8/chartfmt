@@ -6,9 +6,11 @@ Try manual formatting first. Saving the result can apply partial previews even
 with `partial_writes = false`. Use `chartfmt --check ./my-chart` in CI to catch
 skips and partial results that Prettier can consider clean.
 
-Stdin has no chart context. To check YAML templates with local helper definitions
-available for analysis, run `chartfmt --yaml-only --check ./my-chart` with
-chartfmt 1.0.0 or newer. This leaves helper files untouched.
+The plugin passes the buffer path as `--stdin-filepath` so config discovery,
+`exclude` patterns and values or helper detection follow that file. To check
+YAML templates with local helper definitions available for analysis, run
+`chartfmt --yaml-only --check ./my-chart` with chartfmt 1.0.0 or newer. This
+leaves helper files untouched.
 
 ## Prettier
 
@@ -34,10 +36,12 @@ you also have unrelated templates directories.
 ```
 
 Preview one file with `npx prettier my-chart/templates/deployment.yaml`.
-Use `.prettierignore` to exclude generated templates in the editor. The CLI’s `exclude` patterns need file paths and do not apply to stdin. Use whole-file formatting. Prettier normalizes mixed line endings and may
-handle empty inputs itself. The plugin runs one chartfmt process per document
-from the file's directory so nested .chartfmt.toml settings work. The plugin
-does not register any extensions globally.
+Use `.prettierignore` to exclude generated templates in the editor. The plugin
+also forwards the buffer path so CLI `exclude` patterns apply. Use whole-file
+formatting. Prettier normalizes mixed line endings and may handle empty inputs
+itself. The plugin runs one chartfmt process per document from the file's
+directory so nested .chartfmt.toml settings work. The plugin does not register
+any extensions globally.
 
 ## VS Code
 

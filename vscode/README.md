@@ -6,7 +6,7 @@ Format Helm templates and see diagnostics as you type. The extension uses the ch
 2. Download the matching VSIX and run **Extensions: Install from VSIX** in VS Code.
 3. Open a trusted chart folder and choose **Format Document With… → chartfmt** inside `templates/`.
 
-Set `chartfmt.executablePath` to an absolute path in user settings if needed, then reload the window. The server reads the nearest `.chartfmt.toml`. Incomplete files get diagnostics and no edits. The server validates individual buffers. Use the CLI on the full chart to resolve helpers in other files.
+Set `chartfmt.executablePath` to an absolute path in user settings if needed. The extension restarts the language server when that setting changes. The server reads the nearest `.chartfmt.toml`, formats `values.yaml` files and loads sibling chart helpers. Incomplete files get diagnostics and no edits.
 
 For format on save with the Helm language mode, add this to settings.json.
 

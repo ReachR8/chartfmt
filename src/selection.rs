@@ -61,12 +61,14 @@ impl Settings {
         // Editors can open a buffer before its first save.
         let absolute = match fs::canonicalize(path) {
             Ok(p) => p,
-            Err(e)
-                if e.kind() == io::ErrorKind::NotFound
-                    && path.is_absolute()
-                    && path.file_name().is_some() =>
-            {
-                fs::canonicalize(path.parent().unwrap())?.join(path.file_name().unwrap())
+            Err(e) if e.kind() == io::ErrorKind::NotFound && path.file_name().is_some() => {
+                let resolved = if path.is_absolute() {
+                    path.to_owned()
+                } else {
+                    std::env::current_dir()?.join(path)
+                };
+                fs::canonicalize(resolved.parent().unwrap_or(Path::new(".")))?
+                    .join(resolved.file_name().unwrap())
             }
             Err(e) => return Err(e),
         };
@@ -84,6 +86,10 @@ impl Settings {
                 },
             )
         }))
+    }
+
+    pub fn exclude_patterns(&self) -> impl Iterator<Item = &str> {
+        self.exclude.iter().map(Pattern::as_str)
     }
 }
 

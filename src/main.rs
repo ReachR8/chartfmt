@@ -16,29 +16,55 @@ use std::{
 };
 use tempfile::NamedTempFile;
 
-const HELP: &str =
-    "Usage: chartfmt [--check | --write | --diff] [--yaml-only] [--changed | --changed-since REF] [--config PATH] [--verbose] [--json] [FILE_OR_CHART ...]
+const HELP: &str = "\
+Usage: chartfmt [OPTIONS] [FILE_OR_CHART ...]
 Preview one chart, file or stdin (default or -). Incomplete previews warn on stderr and exit 0. Use --check for CI.
---yaml-only      Select .yaml and .yml templates only
---changed        Select working-tree changes against HEAD and untracked files
---changed-since REF  Select changes from the merge base of REF and HEAD
---config PATH  Override .chartfmt.toml discovery with a TOML or JSON file\n--diff     Show unified changes without writing
---json     Machine-readable report (implies --check)
---verbose  Explain file decisions on stderr
---recursive   Find charts below each input directory
---watch       Recheck on save (use --write to apply changes)
---jobs N      Worker threads (1-64, default up to 8)
---cache       Reuse clean content fingerprints
---color MODE  Diff color: auto, always or never
---github      GitHub Actions annotations (implies --check)
---sarif       SARIF 2.1.0 report (implies --check)
---init [DIR]   Create .chartfmt.toml without overwriting
---doctor [DIR] Show tool versions and config resolution
---lsp         Serve the Language Server Protocol over stdio
---version  Show version
---check    Report files needing formatting without writing
---write    Replace changed files, one at a time
+
+  --check                   Report files needing formatting without writing
+  --write                   Replace changed files, one at a time
+  --diff                    Show unified changes without writing
+  --yaml-only               Select .yaml and .yml templates only
+  --changed                 Select working-tree changes against HEAD and untracked files
+  --changed-since REF       Select changes from the merge base of REF and HEAD
+  --config PATH             Override .chartfmt.toml discovery with a TOML or JSON file
+  --stdin-filepath PATH     Treat stdin as PATH for config, exclude and file type
+  --verbose                 Explain file decisions on stderr
+  --json                    Machine-readable report (implies --check)
+  --recursive               Find charts below each input directory
+  --watch                   Recheck on save (use --write to apply changes)
+  --jobs N                  Worker threads (1-64, default up to 8)
+  --cache                   Reuse clean content fingerprints
+  --color MODE              Diff color: auto, always or never
+  --github                  GitHub Actions annotations (implies --check)
+  --sarif                   SARIF 2.1.0 report (implies --check)
+  --init [DIR]              Create .chartfmt.toml without overwriting
+  --doctor [DIR]            Show tool versions and config resolution
+  --lsp                     Serve the Language Server Protocol over stdio
+  --help                    Show this help
+  --version                 Show version
+
 Exit 0 clean/success, 1 needs formatting, 2 error or incomplete check.";
+
+fn option_parts(arg: &str) -> (&str, Option<&str>) {
+    if let Some((name, value)) = arg.split_once('=')
+        && name.starts_with("--")
+        && name.len() > 2
+    {
+        (name, Some(value))
+    } else {
+        (arg, None)
+    }
+}
+
+fn take_value(inline: Option<&str>, args: &mut impl Iterator<Item = String>) -> Option<String> {
+    inline.map(str::to_owned).or_else(|| args.next())
+}
+
+fn helper_file(path: &Path) -> bool {
+    path.file_name()
+        .and_then(|s| s.to_str())
+        .is_some_and(|s| s.starts_with('_') && s.ends_with(".tpl"))
+}
 
 #[derive(Clone, Copy, PartialEq)]
 enum Mode {
@@ -113,6 +139,7 @@ struct Analysis {
 }
 fn analyze(
     name: &str,
+    identity: &str,
     directory: bool,
     config: &chartfmt::Config,
     context: &Context,
@@ -124,12 +151,9 @@ fn analyze(
     } else {
         src = fs::read_to_string(name)?;
     }
-    let helper = directory
-        && Path::new(name)
-            .file_name()
-            .and_then(|s| s.to_str())
-            .is_some_and(|s| s.starts_with('_') && s.ends_with(".tpl"));
-    let values = !directory && selection::values(Path::new(name));
+    let path = Path::new(identity);
+    let helper = (directory || name == "-") && helper_file(path);
+    let values = (name == "-" || !directory) && selection::values(path);
     let lookup = cache.map(|c| c.lookup(&src, config, (helper, values), &context.digest));
     let cached = lookup.is_some_and(|(_, hit)| hit);
     let report = if cached {
@@ -205,6 +229,14 @@ fn process(
 fn failure(file: &str, err: io::Error) -> Value {
     json!({"path":file,"status":"failed","changed":false,"action":null,"line":null,"reason":err.to_string(),"hint":null})
 }
+fn consume_stdin(echo: bool) -> io::Result<()> {
+    let mut src = String::new();
+    io::stdin().read_to_string(&mut src)?;
+    if echo {
+        io::stdout().write_all(src.as_bytes())?;
+    }
+    Ok(())
+}
 fn discover_config(file: &str) -> Result<Option<Settings>, String> {
     let cwd = env::current_dir().map_err(|e| e.to_string())?;
     let input = cwd.join(file);
@@ -234,19 +266,31 @@ fn finish(result: io::Result<()>) -> ExitCode {
     }
     ExitCode::SUCCESS
 }
+fn command_dir<'a>(args: &'a [String], flag: &str) -> Option<&'a str> {
+    let first = args.first()?.as_str();
+    if first == flag {
+        if args.len() > 2 || args.get(1).is_some_and(|s| s.starts_with('-')) {
+            None
+        } else {
+            Some(args.get(1).map_or(".", String::as_str))
+        }
+    } else {
+        first
+            .strip_prefix(flag)
+            .and_then(|rest| rest.strip_prefix('='))
+            .filter(|dir| args.len() == 1 && !dir.is_empty())
+    }
+}
+
 fn main() -> ExitCode {
     let args: Vec<_> = env::args().skip(1).collect();
+    if let Some(dir) = command_dir(&args, "--init") {
+        return finish(commands::init(Path::new(dir)));
+    }
+    if let Some(dir) = command_dir(&args, "--doctor") {
+        return finish(commands::doctor(Path::new(dir)));
+    }
     match args.first().map(String::as_str) {
-        Some("--init" | "--doctor")
-            if args.len() <= 2 && args.get(1).is_none_or(|s| !s.starts_with('-')) =>
-        {
-            let path = Path::new(args.get(1).map_or(".", String::as_str));
-            finish(if args[0] == "--init" {
-                commands::init(path)
-            } else {
-                commands::doctor(path)
-            })
-        }
         Some("--lsp") if args.len() == 1 || args[1..] == ["--stdio"] => finish(lsp::serve()),
         _ => run(false),
     }
@@ -266,19 +310,21 @@ fn run(watching: bool) -> ExitCode {
     let mut mode = Mode::Preview;
     let mut files = Vec::new();
     let mut config = None;
+    let mut stdin_filepath = None;
     let mut args = env::args().skip(1);
     while let Some(arg) = args.next() {
-        match arg.as_str() {
-            "--help" | "-h" => {
+        let (flag, inline) = option_parts(&arg);
+        match flag {
+            "--help" | "-h" if inline.is_none() => {
                 println!("{HELP}");
                 return ExitCode::SUCCESS;
             }
-            "--version" | "-V" => {
+            "--version" | "-V" if inline.is_none() => {
                 println!("chartfmt {}", env!("CARGO_PKG_VERSION"));
                 return 0.into();
             }
             "--config" if config.is_none() => {
-                let Some(path) = args.next() else {
+                let Some(path) = take_value(inline, &mut args).filter(|p| !p.is_empty()) else {
                     eprintln!("--config needs a path");
                     return 2.into();
                 };
@@ -290,14 +336,20 @@ fn run(watching: bool) -> ExitCode {
                     }
                 }
             }
-            "--cache" => cache_enabled = true,
-            "--watch" => watch = true,
-            "--recursive" => recursive = true,
-            "--github" => github = true,
-            "--sarif" => sarif = true,
+            "--stdin-filepath" if stdin_filepath.is_none() => {
+                let Some(path) = take_value(inline, &mut args).filter(|p| !p.is_empty()) else {
+                    eprintln!("--stdin-filepath needs a path");
+                    return 2.into();
+                };
+                stdin_filepath = Some(path);
+            }
+            "--cache" if inline.is_none() => cache_enabled = true,
+            "--watch" if inline.is_none() => watch = true,
+            "--recursive" if inline.is_none() => recursive = true,
+            "--github" if inline.is_none() => github = true,
+            "--sarif" if inline.is_none() => sarif = true,
             "--jobs" if workers.is_none() => {
-                workers = args
-                    .next()
+                workers = take_value(inline, &mut args)
                     .and_then(|v| v.parse::<usize>().ok())
                     .filter(|n| (1..=64).contains(n));
                 if workers.is_none() {
@@ -305,7 +357,7 @@ fn run(watching: bool) -> ExitCode {
                     return 2.into();
                 }
             }
-            "--color" => match args.next().as_deref() {
+            "--color" => match take_value(inline, &mut args).as_deref() {
                 Some("always") => color = true,
                 Some("never") => color = false,
                 Some("auto") => {
@@ -316,26 +368,29 @@ fn run(watching: bool) -> ExitCode {
                     return 2.into();
                 }
             },
-            "--yaml-only" => yaml_only = true,
-            "--changed" if changes.is_none() => changes = Some(Changes::WorkingTree),
+            "--yaml-only" if inline.is_none() => yaml_only = true,
+            "--changed" if inline.is_none() && changes.is_none() => {
+                changes = Some(Changes::WorkingTree)
+            }
             "--changed-since" if changes.is_none() => {
-                let Some(reference) = args.next().filter(|r| !r.is_empty() && !r.starts_with('-'))
+                let Some(reference) =
+                    take_value(inline, &mut args).filter(|r| !r.is_empty() && !r.starts_with('-'))
                 else {
                     eprintln!("--changed-since needs a Git reference");
                     return 2.into();
                 };
                 changes = Some(Changes::Since(reference));
             }
-            "--verbose" => verbose = true,
-            "--json" => json_output = true,
-            "--diff" if mode == Mode::Preview => mode = Mode::Diff,
-            "--check" if mode == Mode::Preview => mode = Mode::Check,
-            "--write" if mode == Mode::Preview => mode = Mode::Write,
-            "--" => {
+            "--verbose" if inline.is_none() => verbose = true,
+            "--json" if inline.is_none() => json_output = true,
+            "--diff" if inline.is_none() && mode == Mode::Preview => mode = Mode::Diff,
+            "--check" if inline.is_none() && mode == Mode::Preview => mode = Mode::Check,
+            "--write" if inline.is_none() && mode == Mode::Preview => mode = Mode::Write,
+            "--" if inline.is_none() => {
                 files.extend(args);
                 break;
             }
-            "-" => files.push(arg),
+            "-" if inline.is_none() => files.push(arg),
             s if s.starts_with('-') => {
                 eprintln!("Unknown or conflicting option {arg}\n{HELP}");
                 return 2.into();
@@ -358,7 +413,9 @@ fn run(watching: bool) -> ExitCode {
     }
     if files.is_empty() {
         files.push(
-            if changes.is_some() || yaml_only || watch || recursive {
+            if stdin_filepath.is_some() {
+                "-"
+            } else if changes.is_some() || yaml_only || watch || recursive {
                 "."
             } else {
                 "-"
@@ -366,7 +423,19 @@ fn run(watching: bool) -> ExitCode {
             .into(),
         )
     }
-    if (changes.is_some() || yaml_only || watch || recursive) && files.iter().any(|s| s == "-") {
+    if stdin_filepath.is_some() && (files.len() != 1 || files[0] != "-") {
+        eprintln!("--stdin-filepath requires stdin");
+        return 2.into();
+    }
+    if files.iter().any(|s| s == "-")
+        && (changes.is_some()
+            || watch
+            || recursive
+            || (yaml_only
+                && stdin_filepath
+                    .as_deref()
+                    .is_none_or(|path| !selection::yaml(Path::new(path)))))
+    {
         eprintln!("File selection requires paths, not stdin");
         return 2.into();
     }
@@ -457,7 +526,12 @@ fn run(watching: bool) -> ExitCode {
             }
             paths.sort()
         } else {
-            if yaml_only && !selection::yaml(path) {
+            let yaml_path = if input == "-" {
+                Path::new(stdin_filepath.as_deref().unwrap_or("-"))
+            } else {
+                path
+            };
+            if yaml_only && !selection::yaml(yaml_path) {
                 eprintln!("--yaml-only requires a YAML file or chart: {input}");
                 return 2.into();
             }
@@ -465,6 +539,11 @@ fn run(watching: bool) -> ExitCode {
         }
         let root = if dir {
             path
+        } else if input == "-" {
+            Path::new(stdin_filepath.as_deref().unwrap_or("-"))
+                .parent()
+                .filter(|p| !p.as_os_str().is_empty())
+                .unwrap_or(Path::new("."))
         } else {
             path.parent()
                 .filter(|p| !p.as_os_str().is_empty())
@@ -487,8 +566,14 @@ fn run(watching: bool) -> ExitCode {
         let mut helpers = chartfmt::ChartHelpers::default();
         let mut digest = Sha256::new();
         for file in paths {
-            let path = Path::new(&file);
-            let helper = dir && path.extension().is_some_and(|e| e == "tpl");
+            let identity = if file == "-" {
+                stdin_filepath.clone().unwrap_or_else(|| file.clone())
+            } else {
+                file.clone()
+            };
+            let path = Path::new(&identity);
+            let helper = (dir && path.extension().is_some_and(|e| e == "tpl"))
+                || (file == "-" && helper_file(path));
             let wanted = (!yaml_only || selection::yaml(path))
                 && selected
                     .as_ref()
@@ -499,9 +584,15 @@ fn run(watching: bool) -> ExitCode {
             if commands::markdown(path) {
                 if wanted {
                     excluded += 1;
-                    rows.push(json!({"path":file,"status":"excluded","changed":false,"action":null,"line":null,"reason":null,"hint":"Markdown template"}));
+                    if file == "-"
+                        && let Err(e) = consume_stdin(mode == Mode::Preview && !machine)
+                    {
+                        rows.push(failure(&identity, e));
+                        continue;
+                    }
+                    rows.push(json!({"path":identity,"status":"excluded","changed":false,"action":null,"line":null,"reason":null,"hint":"Markdown template"}));
                     if verbose {
-                        eprintln!("{file}: Markdown template");
+                        eprintln!("{identity}: Markdown template");
                     }
                 }
                 continue;
@@ -512,7 +603,7 @@ fn run(watching: bool) -> ExitCode {
                 let parent = path.parent().unwrap_or(Path::new("")).to_owned();
                 match settings_cache
                     .entry(parent)
-                    .or_insert_with(|| discover_config(&file))
+                    .or_insert_with(|| discover_config(&identity))
                 {
                     Ok(settings) => settings.as_ref(),
                     Err(e) => {
@@ -526,19 +617,25 @@ fn run(watching: bool) -> ExitCode {
                     Ok(true) => {
                         if wanted {
                             excluded += 1;
-                            rows.push(json!({"path":file,"status":"excluded","changed":false,"action":null,"line":null,"reason":null,"hint":null}));
+                            if file == "-"
+                                && let Err(e) = consume_stdin(mode == Mode::Preview && !machine)
+                            {
+                                rows.push(failure(&identity, e));
+                                continue;
+                            }
+                            rows.push(json!({"path":identity,"status":"excluded","changed":false,"action":null,"line":null,"reason":null,"hint":null}));
                         }
                         continue;
                     }
                     Err(e) => {
-                        rows.push(failure(&file, e));
+                        rows.push(failure(&identity, e));
                         continue;
                     }
                     _ => {}
                 }
             }
             // Helpers are read-only context when filtering YAML or Git paths.
-            if helper {
+            if helper && file != "-" {
                 match fs::read_to_string(path) {
                     Ok(src) => {
                         if cache_enabled {
@@ -565,10 +662,14 @@ fn run(watching: bool) -> ExitCode {
             }
             jobs.push((
                 file,
+                identity,
                 dir,
                 settings.map(|c| c.format).unwrap_or_default(),
                 contexts.len(),
             ));
+        }
+        if !dir && let Some(path) = stdin_filepath.as_deref() {
+            helpers = commands::chart_helpers(Path::new(path));
         }
         contexts.push(Context {
             helpers,
@@ -598,18 +699,25 @@ fn run(watching: bool) -> ExitCode {
     // Bound live source buffers and serialize all output and writes in input order.
     for batch in jobs.chunks(workers * 2) {
         let inspect = |i: usize| {
-            let (file, dir, settings, index) = &batch[i];
-            analyze(file, *dir, settings, &contexts[*index], cache.as_ref())
+            let (file, identity, dir, settings, index) = &batch[i];
+            analyze(
+                file,
+                identity,
+                *dir,
+                settings,
+                &contexts[*index],
+                cache.as_ref(),
+            )
         };
         let results: Vec<_> = if let Some(pool) = &pool {
             pool.install(|| (0..batch.len()).into_par_iter().map(inspect).collect())
         } else {
             (0..batch.len()).map(inspect).collect()
         };
-        for ((file, dir, settings, _), analysis) in batch.iter().zip(results) {
+        for ((_file, identity, dir, settings, _), analysis) in batch.iter().zip(results) {
             let row = analysis.and_then(|a| {
                 if a.cached && verbose {
-                    eprintln!("{file}: cache hit");
+                    eprintln!("{identity}: cache hit");
                 }
                 if a.src == a.report.output
                     && a.report.issue.is_none()
@@ -617,9 +725,9 @@ fn run(watching: bool) -> ExitCode {
                 {
                     cache.remember(key);
                 }
-                process(file, mode, *dir, settings, a, color)
+                process(identity, mode, *dir, settings, a, color)
             });
-            rows.push(row.unwrap_or_else(|e| failure(file, e)));
+            rows.push(row.unwrap_or_else(|e| failure(identity, e)));
         }
     }
     if let Some(cache) = cache

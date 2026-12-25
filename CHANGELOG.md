@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+- Load sibling chart helpers in the language server, accept `--flag=value` forms, and treat `--stdin-filepath` as the path for stdin config, exclude and file-type detection.
+- Pretty-print `--doctor` settings and exclude globs, restart the VS Code language server when `chartfmt.executablePath` changes, and accept an optional Action `config` input.
+- Update GitHub Actions majors, Cargo crates (`toml` 1, `similar` 3, `sha2` 0.11) and VS Code packaging dependencies.
+
 ## 1.1.2
 
 - Keep checking other files when a watched file is renamed or deleted. Report the missing path and resume checking it automatically when it returns.
