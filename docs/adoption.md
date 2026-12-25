@@ -36,7 +36,7 @@ exclude = ["templates/generated/**", "templates/**/vendor-*.yaml", "templates/_h
 partial_writes = false
 ```
 
-A single wildcard stays within a path component. A double wildcard matches across directories. Invalid patterns stop the batch before writes. Exclusions apply to explicitly named files too. An excluded input has status `excluded` and does not cause exit code 2. The CLI still checks for discovery errors and symlinks. Stdin has no path, so editors using stdin should set their own ignore rules.
+A single wildcard stays within a path component. A double wildcard matches across directories. Invalid patterns stop the batch before writes. Exclusions apply to explicitly named files too. An excluded input has status `excluded` and does not cause exit code 2. The CLI still checks for discovery errors and symlinks. Pass `--stdin-filepath PATH` with stdin so editors can apply the same exclude patterns.
 
 ## Check a pull request
 
@@ -49,7 +49,7 @@ jobs:
   format:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           fetch-depth: 0
       - uses: ReachR8/chartfmt@v1.1.2
@@ -57,6 +57,7 @@ jobs:
           path: charts/my-app
           yaml-only: true
           changed-since: ${{ github.event.pull_request.base.sha }}
+          config: charts/my-app/.chartfmt.toml
 ```
 
 The Action checks one chart or file by default. Set `recursive: 'true'` to discover charts below a directory. Omit both filters for a full check. Use v1.0.0 or newer for these inputs. Regularly run a full check too, especially after changing shared helpers, values or configuration. A Git filter checks paths only and does not follow Helm dependencies.

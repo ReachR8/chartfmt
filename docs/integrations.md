@@ -6,7 +6,7 @@ Install [the VSIX and the matching chartfmt binary](https://github.com/ReachR8/c
 
 ## Other language clients
 
-Start `chartfmt --lsp` over standard input and output with full-document synchronization. The server accepts opened, changed and closed buffers, publishes inline diagnostics and responds to document formatting requests. Positions use UTF-16. It reads the nearest config for file URIs. It returns no edits on a partial, skipped or excluded file. To resolve helpers in adjacent files, run a full chart check in your terminal.
+Start `chartfmt --lsp` over standard input and output with full-document synchronization. The server accepts opened, changed and closed buffers, publishes inline diagnostics and responds to document formatting requests. Positions use UTF-16. It reads the nearest config for file URIs and loads sibling `templates/*.tpl` helpers so diagnostics and formatting match a chart check. It returns no edits on a partial, skipped or excluded file.
 
 For example, in Neovim 0.11 or newer, start the client on Helm buffers.
 
@@ -32,12 +32,13 @@ jobs:
   format:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: ReachR8/chartfmt@v1.1.2
         with:
           path: charts
           recursive: 'true'
           yaml-only: 'true'
+          config: charts/.chartfmt.toml
 ```
 
 To integrate an installed binary directly, use `chartfmt --github ./my-chart`. For a SARIF 2.1.0 report, use `chartfmt --sarif ./my-chart > chartfmt.sarif`. These formats imply `--check`. They preserve its exit status, including 2 for incomplete work. Upload the file even when the check reports findings. Use one output format per invocation.

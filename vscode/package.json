@@ -42,7 +42,7 @@
           "type": "string",
           "default": "chartfmt",
           "scope": "machine",
-          "description": "Absolute path to chartfmt 1.1 or newer, or chartfmt from PATH. Reload the window after changing this setting."
+          "description": "Absolute path to chartfmt 1.1 or newer, or chartfmt from PATH. The language server restarts automatically after this setting changes."
         }
       }
     }
@@ -55,12 +55,12 @@
     "vscode-languageclient": "^9.0.1"
   },
   "devDependencies": {
-    "@vscode/test-electron": "^2.4.1",
+    "@vscode/test-electron": "^2.5.2",
     "@vscode/vsce": "^4.1.1"
   },
   "overrides": {
     "@vscode/vsce": {
-      "minimatch": "^11.0.13"
+      "minimatch": "^11.0.26"
     }
   }
 }
