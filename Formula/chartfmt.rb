@@ -1,24 +1,24 @@
 class Chartfmt < Formula
   desc "Format Helm charts while preserving template expressions and YAML values"
   homepage "https://github.com/ReachR8/chartfmt"
-  version "1.1.2"
+  version "1.2.0"
   license "Apache-2.0"
 
   on_macos do
     on_arm do
       url "https://github.com/ReachR8/chartfmt/releases/download/v#{version}/chartfmt-macos-arm64", using: :nounzip
-      sha256 "77613e68975199ebfe13d6c75aa38ac374c76c017014f68dab000b115e184184"
+      sha256 "b3c173d25c118ef1eadb45878219dd822b5c3c6161d30603aa04afd1b7a38303"
     end
 
     on_intel do
       url "https://github.com/ReachR8/chartfmt/releases/download/v#{version}/chartfmt-macos-x86_64", using: :nounzip
-      sha256 "010c85cf03d8a7d12a7af466e8ccf17affaee50cb2714138d3eee4b49f7dd3eb"
+      sha256 "90b47ad1e34e87e6ef0ddb07c98f0813c94cace451eb0e1fac1885df07b71f6d"
     end
   end
 
   on_linux do
     url "https://github.com/ReachR8/chartfmt/releases/download/v#{version}/chartfmt-linux-x86_64", using: :nounzip
-    sha256 "6da543eefbd443863cb29a5e9774d19e18d72e47906a8b026033240a3f608563"
+    sha256 "67d517ecfdd0eccead76d272df60c49ad6713303ba1fe2254113302158b008fc"
     depends_on arch: :x86_64
   end
 
