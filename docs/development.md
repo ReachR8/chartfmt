@@ -35,7 +35,7 @@ Harbor improved from 36 full, 19 partial and one skipped file in 0.16.4 to 53 fu
 
 ## Release builds
 
-The [release workflow](../.github/workflows/release.yml) runs on version tags or manual dispatch. It builds Linux x86-64, Windows x86-64, macOS Intel and Apple Silicon binaries and the VSIX. Both macOS binaries are built on `macos-latest`; the Intel binary is cross-compiled and keeps the macOS 10.12 minimum, while Apple Silicon keeps macOS 11.0. Download its `chartfmt-release` artifact and verify all five files against SHA256SUMS.
+The [release workflow](../.github/workflows/release.yml) runs on version tags or manual dispatch. It builds Linux x86-64, Windows x86-64, macOS Intel and Apple Silicon binaries and the VSIX. The Apple Silicon binary is built on `macos-latest` and keeps the macOS 11.0 minimum. The Intel binary is built on `macos-15-intel` and keeps the macOS 10.12 minimum. Download its `chartfmt-release` artifact and verify all five files against SHA256SUMS.
 
 1. Update Cargo.toml, Cargo.lock, vscode/package.json, its lockfile, the Action default, examples and changelog together.
 2. Run the checks above. Run `npm ci --prefix vscode --ignore-scripts` followed by `npm run package --prefix vscode`. CI tests the extension in VS Code on Linux.

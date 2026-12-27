@@ -5,7 +5,7 @@
 - Load sibling chart helpers in the language server, accept `--flag=value` forms, and treat `--stdin-filepath` as the path for stdin config, exclude and file-type detection.
 - Pretty-print `--doctor` settings and exclude globs, restart the VS Code language server when `chartfmt.executablePath` changes, and accept an optional Action `config` input.
 - Update GitHub Actions majors, Cargo crates (`toml` 1, `similar` 3, `sha2` 0.11) and VS Code packaging dependencies.
-- Build Apple Silicon and Intel macOS release binaries on `macos-latest`, keeping the existing macOS 11.0 and 10.12 minimums.
+- Build the Apple Silicon release binary on `macos-latest` and keep the Intel binary on `macos-15-intel`, preserving the macOS 11.0 and 10.12 minimums.
 
 ## 1.1.2
 
