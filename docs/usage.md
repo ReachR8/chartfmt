@@ -2,22 +2,22 @@
 
 ## Installation
 
-For a Rust-free install, choose the matching binary from [GitHub Releases](https://github.com/ReachR8/chartfmt/releases/tag/v1.1.2). Compare its SHA-256 with the release’s `SHA256SUMS`. Rename it to `chartfmt` (Windows uses `chartfmt.exe`), run `chmod +x chartfmt` on Linux or macOS and put it on your PATH.
+For a Rust-free install, choose the matching binary from [GitHub Releases](https://github.com/ReachR8/chartfmt/releases/tag/v1.2.0). Compare its SHA-256 with the release’s `SHA256SUMS`. Rename it to `chartfmt` (Windows uses `chartfmt.exe`), run `chmod +x chartfmt` on Linux or macOS and put it on your PATH.
 
-For a specific GitHub release with mise, run `mise use -g github:ReachR8/chartfmt@1.1.2`. On macOS or Linux x86-64, you can use the custom Homebrew tap.
+For a specific GitHub release with mise, run `mise use -g github:ReachR8/chartfmt@1.2.0`. On macOS or Linux x86-64, you can use the custom Homebrew tap.
 
 ```sh
 brew tap reachr8/chartfmt https://github.com/ReachR8/chartfmt.git
 brew install reachr8/chartfmt/chartfmt
 ```
 
-For a container, see [Docker and GitLab](integrations.md#containers-and-gitlab). For a source install of v1.1.2, use `cargo install --git https://github.com/ReachR8/chartfmt --tag v1.1.2 --locked chartfmt`. The commands `cargo install chartfmt --locked` and `cargo binstall chartfmt` use crates.io metadata, which may refer to an older version. Check with `chartfmt --version`.
+For a container, see [Docker and GitLab](integrations.md#containers-and-gitlab). For a source install of v1.2.0, use `cargo install --git https://github.com/ReachR8/chartfmt --tag v1.2.0 --locked chartfmt`. The commands `cargo install chartfmt --locked` and `cargo binstall chartfmt` use crates.io metadata, which may refer to an older version. Check with `chartfmt --version`.
 
 To build from a checkout, run `cargo install --path . --locked` from the project root.
 
 ## Usage
 
-From the v1.1.2 checkout, try the included chart. The demo needs formatting, so the diff shows edits and exits 0. Both checks exit 1.
+From the v1.2.0 checkout, try the included chart. The demo needs formatting, so the diff shows edits and exits 0. Both checks exit 1.
 
 ```sh
 chartfmt --version
@@ -82,7 +82,7 @@ Use `--config path/to/settings.toml` or `--config chartfmt.example.json` to over
 
 ## CI and pre-commit
 
-The following examples use the v1.1.2 release. The Action checks a single chart or file by default. Set `config` to pass `--config`. See [CI integrations](integrations.md#github-actions) for recursive checks, annotations, SARIF and GitLab. It downloads the matching binary and verifies its SHA-256 with the release manifest. Use a GitHub-hosted runner with Bash, gh and OpenSSL.
+The following examples use the v1.2.0 release. The Action checks a single chart or file by default. Set `config` to pass `--config`. See [CI integrations](integrations.md#github-actions) for recursive checks, annotations, SARIF and GitLab. It downloads the matching binary and verifies its SHA-256 with the release manifest. Use a GitHub-hosted runner with Bash, gh and OpenSSL.
 
 ```yaml
 name: Check charts
@@ -94,7 +94,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
-      - uses: ReachR8/chartfmt@v1.1.2
+      - uses: ReachR8/chartfmt@v1.2.0
         with:
           path: charts/my-app
 ```
@@ -104,7 +104,7 @@ For pre-commit, install chartfmt on PATH and add the following to `.pre-commit-c
 ```yaml
 repos:
   - repo: https://github.com/ReachR8/chartfmt
-    rev: v1.1.2
+    rev: v1.2.0
     hooks:
       - id: chartfmt-check
 ```

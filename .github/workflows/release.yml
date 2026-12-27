@@ -18,26 +18,39 @@ jobs:
             target: x86_64-pc-windows-msvc
             asset: chartfmt-windows-x86_64.exe
             suffix: .exe
-          - os: macos-15
+          - os: macos-latest
             target: aarch64-apple-darwin
             asset: chartfmt-macos-arm64
-          - os: macos-15-intel
+            macos_deployment_target: '11.0'
+          - os: macos-latest
             target: x86_64-apple-darwin
             asset: chartfmt-macos-x86_64
+            macos_deployment_target: '10.12'
+            cross: true
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v7
       - shell: bash
         run: |
           bash .github/scripts/check-version.sh
+          if [[ -n "${{ matrix.macos_deployment_target }}" ]]; then
+            export MACOSX_DEPLOYMENT_TARGET="${{ matrix.macos_deployment_target }}"
+          fi
           rustup target add "${{ matrix.target }}"
           cargo build --locked --release --bin chartfmt --target "${{ matrix.target }}"
-          actual=$("target/${{ matrix.target }}/release/chartfmt${{ matrix.suffix }}" --version | tr -d '\r')
+          bin="target/${{ matrix.target }}/release/chartfmt${{ matrix.suffix }}"
+          run=("$bin")
+          if [[ "${{ matrix.cross }}" == "true" ]]; then
+            softwareupdate --install-rosetta --agree-to-license
+            file "$bin" | grep -q x86_64
+            run=(arch -x86_64 "$bin")
+          fi
+          actual=$("${run[@]}" --version | tr -d '\r')
           expected=$(node -p 'require("./vscode/package.json").version')
           [[ "$actual" == "chartfmt $expected" ]]
-          "target/${{ matrix.target }}/release/chartfmt${{ matrix.suffix }}" --check tests/fixtures/format/loops.out.yaml
+          "${run[@]}" --check tests/fixtures/format/loops.out.yaml
           mkdir dist
-          cp "target/${{ matrix.target }}/release/chartfmt${{ matrix.suffix }}" "dist/${{ matrix.asset }}"
+          cp "$bin" "dist/${{ matrix.asset }}"
       - uses: actions/upload-artifact@v7
         with:
           name: ${{ matrix.asset }}

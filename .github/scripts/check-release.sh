@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 set -euo pipefail
-[[ $CHARTFMT_VERSION =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "Expected a tag like v1.1.2" >&2; exit 2; }
+[[ $CHARTFMT_VERSION =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "Expected a tag like v1.2.0" >&2; exit 2; }
 case "$RUNNER_OS/$RUNNER_ARCH" in
   Linux/X64) asset=chartfmt-linux-x86_64 ;;
   macOS/ARM64) asset=chartfmt-macos-arm64 ;;

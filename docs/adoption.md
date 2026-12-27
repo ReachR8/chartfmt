@@ -52,7 +52,7 @@ jobs:
       - uses: actions/checkout@v7
         with:
           fetch-depth: 0
-      - uses: ReachR8/chartfmt@v1.1.2
+      - uses: ReachR8/chartfmt@v1.2.0
         with:
           path: charts/my-app
           yaml-only: true
