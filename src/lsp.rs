@@ -65,6 +65,9 @@ fn inspect(uri: &str, text: &str) -> Result<Option<chartfmt::Report>, String> {
             .file_name()
             .and_then(|s| s.to_str())
             .is_some_and(|s| s.starts_with('_') && s.ends_with(".tpl"));
+        if !helper {
+            return Ok(Some(commands::chart_helpers(&path).analyze(text, &config)));
+        }
     }
     Ok(Some(if helper {
         chartfmt::analyze_chart_helper(text, &config)

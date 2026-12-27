@@ -39,6 +39,15 @@ test("uses the buffer directory for configuration and propagates errors", async 
   await assert.rejects(render("a: b\n", options), { status: 2 });
 });
 
+test("honors exclude patterns through stdin filepath", async (t) => {
+  const dir = mkdtempSync(join(tmpdir(), "chartfmt plugin "));
+  t.after(() => rmSync(dir, { recursive: true }));
+  writeFileSync(join(dir, ".chartfmt.toml"), 'exclude = ["skip.yaml"]\n');
+  const source = "kind:    Pod\n";
+  writeFileSync(join(dir, "skip.yaml"), source);
+  assert.equal(await render(source, { filepath: join(dir, "skip.yaml") }), source);
+});
+
 test("ordinary YAML still uses Prettier", async () => {
   assert.equal(
     await format("a: [1,2]", { plugins: [plugin], filepath: "values.yaml" }),

@@ -2,11 +2,11 @@
 
 ## VS Code
 
-Install [the VSIX and the matching chartfmt binary](https://github.com/ReachR8/chartfmt/releases/tag/v1.1.2). Run **Extensions: Install from VSIX** and open a trusted chart folder. Use **Format Document With…** to select chartfmt. See the [extension guide](../vscode/README.md) for format on save and executable settings. The [Prettier plugin](../prettier-plugin/README.md) remains available for projects using Prettier 3.
+Install [the VSIX and the matching chartfmt binary](https://github.com/ReachR8/chartfmt/releases/tag/v1.2.0). Run **Extensions: Install from VSIX** and open a trusted chart folder. Use **Format Document With…** to select chartfmt. See the [extension guide](../vscode/README.md) for format on save and executable settings. The [Prettier plugin](../prettier-plugin/README.md) remains available for projects using Prettier 3.
 
 ## Other language clients
 
-Start `chartfmt --lsp` over standard input and output with full-document synchronization. The server accepts opened, changed and closed buffers, publishes inline diagnostics and responds to document formatting requests. Positions use UTF-16. It reads the nearest config for file URIs. It returns no edits on a partial, skipped or excluded file. To resolve helpers in adjacent files, run a full chart check in your terminal.
+Start `chartfmt --lsp` over standard input and output with full-document synchronization. The server accepts opened, changed and closed buffers, publishes inline diagnostics and responds to document formatting requests. Positions use UTF-16. It reads the nearest config for file URIs and loads sibling `templates/*.tpl` helpers so diagnostics and formatting match a chart check. It returns no edits on a partial, skipped or excluded file.
 
 For example, in Neovim 0.11 or newer, start the client on Helm buffers.
 
@@ -32,12 +32,13 @@ jobs:
   format:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: ReachR8/chartfmt@v1.1.2
+      - uses: actions/checkout@v7
+      - uses: ReachR8/chartfmt@v1.2.0
         with:
           path: charts
           recursive: 'true'
           yaml-only: 'true'
+          config: charts/.chartfmt.toml
 ```
 
 To integrate an installed binary directly, use `chartfmt --github ./my-chart`. For a SARIF 2.1.0 report, use `chartfmt --sarif ./my-chart > chartfmt.sarif`. These formats imply `--check`. They preserve its exit status, including 2 for incomplete work. Upload the file even when the check reports findings. Use one output format per invocation.
@@ -47,8 +48,8 @@ To integrate an installed binary directly, use `chartfmt --github ./my-chart`. F
 The GHCR image runs Linux x86-64 binaries as an unprivileged user. The working directory is `/work`. Mount a chart read-only for checks. For writes, map the container user to the owner of the files and use a writable mount.
 
 ```sh
-docker run --rm -v "$PWD:/work:ro" ghcr.io/reachr8/chartfmt:1.1.2 --check .
-docker run --rm --user "$(id -u):$(id -g)" -v "$PWD:/work" ghcr.io/reachr8/chartfmt:1.1.2 --write .
+docker run --rm -v "$PWD:/work:ro" ghcr.io/reachr8/chartfmt:1.2.0 --check .
+docker run --rm --user "$(id -u):$(id -g)" -v "$PWD:/work" ghcr.io/reachr8/chartfmt:1.2.0 --write .
 ```
 
 The [GitLab job](examples/gitlab-ci.yml) overrides the container entrypoint, checks the charts directory and saves a SARIF artifact on both success and failure. Adjust the directory and stage when merging it into your pipeline.

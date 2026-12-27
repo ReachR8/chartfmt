@@ -145,6 +145,14 @@ impl Default for Config {
     }
 }
 impl Config {
+    /// YAML indent width used when rewriting unfixed columns.
+    pub fn indent_size(&self) -> usize {
+        self.indent
+    }
+    /// Indent width for standalone left-trimmed actions in helper definitions.
+    pub fn helper_indent_size(&self) -> usize {
+        self.helper_indent
+    }
     /// Read the formatting keys from JSON. Widths must be integers from 1 to 8.
     /// Filesystem settings such as `exclude` belong to the CLI.
     pub fn parse(json: &str) -> std::result::Result<Self, String> {

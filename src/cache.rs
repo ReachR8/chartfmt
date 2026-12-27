@@ -3,7 +3,7 @@ use sha2::{Digest, Sha256};
 use std::{
     collections::HashSet,
     env, fs,
-    io::{self, Write},
+    io::{self, Read, Write},
     path::PathBuf,
 };
 
@@ -35,7 +35,14 @@ impl Cache {
         };
         let mut exe = fs::File::open(env::current_exe()?)?;
         let mut binary = Sha256::new();
-        io::copy(&mut exe, &mut binary)?;
+        let mut buf = [0; 8192];
+        loop {
+            let n = exe.read(&mut buf)?;
+            if n == 0 {
+                break;
+            }
+            binary.update(&buf[..n]);
+        }
         Ok(Self {
             loaded,
             next: HashSet::new(),

@@ -16,7 +16,9 @@ export const parsers = {
     locStart: () => 0,
     locEnd: (node) => node.length,
     parse(text, { filepath }) {
-      const output = execFileSync(binary(), ["-"], {
+      const args = ["-"];
+      if (filepath) args.push("--stdin-filepath", resolve(filepath));
+      const output = execFileSync(binary(), args, {
         cwd: filepath ? dirname(resolve(filepath)) : process.cwd(),
         input: text,
         encoding: "utf8",

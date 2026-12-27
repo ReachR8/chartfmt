@@ -2,22 +2,22 @@
 
 ## Installation
 
-For a Rust-free install, choose the matching binary from [GitHub Releases](https://github.com/ReachR8/chartfmt/releases/tag/v1.1.2). Compare its SHA-256 with the release’s `SHA256SUMS`. Rename it to `chartfmt` (Windows uses `chartfmt.exe`), run `chmod +x chartfmt` on Linux or macOS and put it on your PATH.
+For a Rust-free install, choose the matching binary from [GitHub Releases](https://github.com/ReachR8/chartfmt/releases/tag/v1.2.0). Compare its SHA-256 with the release’s `SHA256SUMS`. Rename it to `chartfmt` (Windows uses `chartfmt.exe`), run `chmod +x chartfmt` on Linux or macOS and put it on your PATH.
 
-For a specific GitHub release with mise, run `mise use -g github:ReachR8/chartfmt@1.1.2`. On macOS or Linux x86-64, you can use the custom Homebrew tap.
+For a specific GitHub release with mise, run `mise use -g github:ReachR8/chartfmt@1.2.0`. On macOS or Linux x86-64, you can use the custom Homebrew tap.
 
 ```sh
 brew tap reachr8/chartfmt https://github.com/ReachR8/chartfmt.git
 brew install reachr8/chartfmt/chartfmt
 ```
 
-For a container, see [Docker and GitLab](integrations.md#containers-and-gitlab). For a source install of v1.1.2, use `cargo install --git https://github.com/ReachR8/chartfmt --tag v1.1.2 --locked chartfmt`. The commands `cargo install chartfmt --locked` and `cargo binstall chartfmt` use crates.io metadata, which may refer to an older version. Check with `chartfmt --version`.
+For a container, see [Docker and GitLab](integrations.md#containers-and-gitlab). For a source install of v1.2.0, use `cargo install --git https://github.com/ReachR8/chartfmt --tag v1.2.0 --locked chartfmt`. The commands `cargo install chartfmt --locked` and `cargo binstall chartfmt` use crates.io metadata, which may refer to an older version. Check with `chartfmt --version`.
 
 To build from a checkout, run `cargo install --path . --locked` from the project root.
 
 ## Usage
 
-From the v1.1.2 checkout, try the included chart. The demo needs formatting, so the diff shows edits and exits 0. Both checks exit 1.
+From the v1.2.0 checkout, try the included chart. The demo needs formatting, so the diff shows edits and exits 0. Both checks exit 1.
 
 ```sh
 chartfmt --version
@@ -27,7 +27,7 @@ chartfmt tests/chart --check --verbose
 chartfmt tests/chart --check --json
 ```
 
-Preview accepts one file, chart root or stdin. Omit the path or use `-` for stdin alone. Check, diff and write accept multiple paths. `--json` implies `--check`. Use `--` before paths beginning with a dash. Chart roots select .yaml, .yml, .tpl and .gotmpl files recursively under templates/ in sorted order. Pass Chart.yaml and values.yaml separately. Directory preview includes filename headers. Discovery errors and symlinks under templates stop discovery for that chart.
+Preview accepts one file, chart root or stdin. Omit the path or use `-` for stdin alone. Pass `--stdin-filepath PATH` with stdin so config discovery, `exclude` patterns and `_helpers.tpl` / `values.yaml` detection use that path. Check, diff and write accept multiple paths. `--json` implies `--check`. Use `--` before paths beginning with a dash. Chart roots select .yaml, .yml, .tpl and .gotmpl files recursively under templates/ in sorted order. Pass Chart.yaml and values.yaml separately. Directory preview includes filename headers. Discovery errors and symlinks under templates stop discovery for that chart.
 
 Use `--yaml-only`, `--changed` or `--changed-since REF` to narrow the input. See [incremental adoption](adoption.md) for Git behavior, CI inputs and examples.
 
@@ -42,7 +42,8 @@ chartfmt --cache --jobs 4 --check ./my-chart
 chartfmt --watch --write ./my-chart
 ```
 
-- `--init [DIR]` creates a starter `.chartfmt.toml` and refuses to overwrite a file. `--doctor [DIR]` prints the executable path, detected config and optional Git and Helm versions.
+- `--init [DIR]` creates a starter `.chartfmt.toml` and refuses to overwrite a file. `--doctor [DIR]` prints the executable path, detected config, resolved settings, active exclude globs and optional Git and Helm versions.
+- Value-taking flags accept either `--flag value` or `--flag=value`, including `--jobs=4`, `--color=always`, `--config=PATH`, `--changed-since=REF` and `--stdin-filepath=PATH`.
 - `--recursive` finds directories containing both Chart.yaml and templates/. This includes unpacked subcharts. It skips hidden directories, target, node_modules and symlinked directories. A search with no charts fails. Files named `*.md.gotmpl` or `*.markdown.gotmpl` are classified as Markdown and excluded. Plain `.gotmpl` files still use template analysis.
 - `--watch` checks once, then polls file metadata every 600 ms. It rereads changed files and config, then refreshes all hashes every tenth poll to catch edits with unchanged sizes and timestamps. Use `--diff` for a preview or `--write` to format on startup and after saves. If a watched file disappears after startup, chartfmt reports the missing path, keeps checking the remaining files and picks up the original path when it returns. Stop with Ctrl+C. Watch mode requires human-readable output and local paths. Git filters are unavailable in watch mode.
 - `--jobs 1` runs serially. The default uses up to eight workers. Analysis can run concurrently, and output and writes follow a deterministic order. Choose a limit from 1 to 64.
@@ -67,7 +68,7 @@ Only the spacing on `kind` changes here. Protected text still participates in va
 
 ## Configuration
 
-chartfmt searches from each file’s directory up through its parents and uses the nearest `.chartfmt.toml`. For stdin it starts in the working directory. Files in one invocation can use different settings. Config files do not merge.
+chartfmt searches from each file’s directory up through its parents and uses the nearest `.chartfmt.toml`. For stdin it starts in the working directory unless `--stdin-filepath PATH` is set, in which case discovery starts from that path. Files in one invocation can use different settings. Config files do not merge.
 
 ```toml
 indent_size = 2
@@ -81,7 +82,7 @@ Use `--config path/to/settings.toml` or `--config chartfmt.example.json` to over
 
 ## CI and pre-commit
 
-The following examples use the v1.1.2 release. The Action checks a single chart or file by default. See [CI integrations](integrations.md#github-actions) for recursive checks, annotations, SARIF and GitLab. It downloads the matching binary and verifies its SHA-256 with the release manifest. Use a GitHub-hosted runner with Bash, gh and OpenSSL.
+The following examples use the v1.2.0 release. The Action checks a single chart or file by default. Set `config` to pass `--config`. See [CI integrations](integrations.md#github-actions) for recursive checks, annotations, SARIF and GitLab. It downloads the matching binary and verifies its SHA-256 with the release manifest. Use a GitHub-hosted runner with Bash, gh and OpenSSL.
 
 ```yaml
 name: Check charts
@@ -92,8 +93,8 @@ jobs:
   format:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: ReachR8/chartfmt@v1.1.2
+      - uses: actions/checkout@v7
+      - uses: ReachR8/chartfmt@v1.2.0
         with:
           path: charts/my-app
 ```
@@ -103,7 +104,7 @@ For pre-commit, install chartfmt on PATH and add the following to `.pre-commit-c
 ```yaml
 repos:
   - repo: https://github.com/ReachR8/chartfmt
-    rev: v1.1.2
+    rev: v1.2.0
     hooks:
       - id: chartfmt-check
 ```

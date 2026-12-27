@@ -56,10 +56,23 @@ pub fn doctor(dir: &Path) -> io::Result<()> {
     } else {
         println!("Config: built-in defaults. Run chartfmt --init to create .chartfmt.toml.");
     }
-    println!(
-        "Settings: {:?}",
-        config.as_ref().map(|c| c.format).unwrap_or_default()
-    );
+    let format = config.as_ref().map(|c| c.format).unwrap_or_default();
+    println!("Settings:");
+    println!("  indent_size: {}", format.indent_size());
+    println!("  helper_indent_size: {}", format.helper_indent_size());
+    println!("  partial_writes: {}", format.partial_writes);
+    let excludes: Vec<_> = config
+        .as_ref()
+        .map(|c| c.exclude_patterns().collect())
+        .unwrap_or_default();
+    if excludes.is_empty() {
+        println!("Exclude: none");
+    } else {
+        println!("Exclude:");
+        for pattern in excludes {
+            println!("  {pattern}");
+        }
+    }
     println!(
         "Chart: {}",
         if file.is_file() && dir.join("templates").is_dir() {
@@ -69,6 +82,53 @@ pub fn doctor(dir: &Path) -> io::Result<()> {
         }
     );
     Ok(())
+}
+
+pub fn chart_helpers(path: &Path) -> chartfmt::ChartHelpers {
+    chart_helpers_with_digest(path, None)
+}
+
+pub fn chart_helpers_with_digest(
+    path: &Path,
+    mut digest: Option<&mut Sha256>,
+) -> chartfmt::ChartHelpers {
+    let mut helpers = chartfmt::ChartHelpers::default();
+    let Some(templates) = path
+        .ancestors()
+        .find(|dir| dir.file_name().is_some_and(|name| name == "templates"))
+    else {
+        return helpers;
+    };
+    let mut files = Vec::new();
+    if crate::discover(templates, &mut files).is_err() {
+        helpers.invalidate();
+        if let Some(digest) = digest.as_mut() {
+            digest.update(b"unreadable");
+        }
+        return helpers;
+    }
+    files.sort();
+    for file in files {
+        let helper = Path::new(&file);
+        if helper.extension().is_some_and(|ext| ext == "tpl") {
+            match fs::read_to_string(helper) {
+                Ok(src) => {
+                    if let Some(digest) = digest.as_mut() {
+                        digest.update(Sha256::digest(src.as_bytes()));
+                    }
+                    helpers.add(&src);
+                }
+                Err(_) => {
+                    helpers.invalidate();
+                    if let Some(digest) = digest.as_mut() {
+                        digest.update(b"unreadable");
+                    }
+                    break;
+                }
+            }
+        }
+    }
+    helpers
 }
 
 pub fn markdown(path: &Path) -> bool {
